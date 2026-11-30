@@ -99,6 +99,25 @@ try:
        [(r[0], r[1], r[2]) for r in rows], [('50', 't', 'Curse')])
     run("UPDATE bgb_items SET deleted_at = now() WHERE id = 50;", db)
     eq("a deleted report is not resynced", q(db, S.LIVE_INTEL_WITH_DATA, 'NA'), [])
+
+    # 1.11: the live SA-11 case. Report 60 is on the map but its ring row was
+    # deleted on the website; report 70 was deleted on the website but its
+    # ring (geometry 12) still stands. bgb_items still calls all four live.
+    run("""
+    INSERT INTO bg_geometry2 (id, server_name, data) VALUES
+      (10, 'NA', '{"title": "SA-11"}'), (12, 'NA', '{"title": "SA-11 Range"}');
+    INSERT INTO bgb_items (id, server_name, mission_token, kind, geometry_id, parent_id) VALUES
+      (60, 'NA', 't', 'intel', 10, NULL), (61, 'NA', 't', 'ring', 11, 60),
+      (70, 'NA', 't', 'intel', 13, NULL), (71, 'NA', 't', 'ring', 12, 70);
+    """, db)
+    eq("only the bridge's own rows without a map row are retired",
+       sorted(int(r[0]) for r in q(db, S.TOMBSTONE_ORPHANS, 'NA')), [61, 70])
+    eq("...and never another server's",
+       run("SELECT count(*) FROM bgb_items WHERE server_name = 'Other' AND deleted_at IS NOT NULL;", db), [['0']])
+    eq("rings left over deleted reports are found (70's, and 50's from above)",
+       sorted(r[1] for r in q(db, S.RINGS_OF_RETIRED_INTEL, 'NA')), ['12', '4'])
+    eq("the report that is still on the map is resynced, so it gets a new ring",
+       [r[0] for r in q(db, S.LIVE_INTEL_WITH_DATA, 'NA')], ['60'])
 finally:
     run(f"DROP DATABASE IF EXISTS {DB};", DSN)
 

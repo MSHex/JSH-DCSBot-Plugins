@@ -222,6 +222,25 @@ seed values are the ones JSH was already drawing by hand, so a generated ring
 lands on top of the manual one instead of disagreeing with it. Edit them and
 add systems freely.
 
+### Reports placed on the website
+
+Since 1.13, a point or recon report placed **on the Battleground website**
+gets a ring too. DCSBattleground tells the bridge nothing, so the bridge
+checks the map every `threat_rings.website_seconds` (15 by default):
+
+| On the website | Ring |
+| --- | --- |
+| Report titled with a system (`SA-11`) | Drawn, at the same range and colour as any other |
+| Report moved | Moved with it |
+| Renamed to another system | Resized |
+| Renamed to something else, or deleted | Removed |
+| The ring itself deleted on the website | Stays deleted until the report is renamed |
+
+A ring that is already right is never rewritten, so open maps are only sent
+real changes. `/bgbridge refresh` runs the same check at once. Turn it off with
+`threat_rings.website_reports: false`. Mission drawings, F10 intel and the
+bridge's own rings are never treated as website reports.
+
 ### Friendly coverage
 
 A system's value can be a mapping instead of a plain radius, overriding the

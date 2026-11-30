@@ -45,7 +45,10 @@ CREATE TABLE IF NOT EXISTS bgb_items (
     -- drawings are stored as 'drawing' instead, because the drawing import
     -- replaces its own work wholesale and they need no separate lifecycle.
     -- Only a ring attached to marker intel needs to track its parent.
-    kind TEXT NOT NULL CHECK (kind IN ('intel', 'drawing', 'ring')),
+    -- 'webring' (1.13) is a ring around a report placed on the website;
+    -- source_geometry_id is that report's map row, and `declined` marks a
+    -- ring deleted on the website by hand, which is then not redrawn.
+    kind TEXT NOT NULL CHECK (kind IN ('intel', 'drawing', 'ring', 'webring')),
     parent_id INTEGER REFERENCES bgb_items (id) ON DELETE CASCADE,
     marker_id INTEGER,
     geometry_id INTEGER NOT NULL,
@@ -55,6 +58,8 @@ CREATE TABLE IF NOT EXISTS bgb_items (
     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
     content_changed_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
     deleted_at TIMESTAMP WITHOUT TIME ZONE,
+    source_geometry_id INTEGER,
+    declined BOOLEAN NOT NULL DEFAULT false,
     UNIQUE (server_name, geometry_id),
     FOREIGN KEY (server_name) REFERENCES servers (server_name) ON UPDATE CASCADE ON DELETE CASCADE
 );
@@ -102,3 +107,6 @@ CREATE TABLE IF NOT EXISTS bgb_audit (
 );
 
 CREATE INDEX IF NOT EXISTS bgb_audit_server_idx ON bgb_audit (server_name, at DESC);
+
+CREATE INDEX IF NOT EXISTS bgb_items_source_idx
+    ON bgb_items (server_name, source_geometry_id) WHERE kind = 'webring';

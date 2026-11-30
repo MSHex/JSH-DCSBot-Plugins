@@ -323,11 +323,38 @@ class BridgeStore:
 
     # -------------------------------------------------------------- drawings
 
+    async def resync_intel_rings(self, server_name: str, rings: Optional[dict]) -> int:
+        """
+        Re-apply the CURRENT threat_rings config to every live player report:
+        add rings that are now due, resize or relabel the ones that changed,
+        drop the ones whose system is no longer listed. Each touched ring is
+        written with a fresh `time`, which is what makes open maps pick it up.
+        Returns how many reports were checked.
+        """
+        checked = 0
+        async with self.lock(server_name):
+            async with self.pool.connection() as conn:
+                async with conn.transaction():
+                    cursor = await conn.execute(S.LIVE_INTEL_WITH_DATA, (server_name,))
+                    for item_id, token, owner_name, data in await cursor.fetchall():
+                        payload = _as_dict(data)
+                        point = (payload.get('fields') or {}).get('posPoint') or []
+                        if len(point) != 2:
+                            continue
+                        author = (payload.get('author') or {}).get('name') or owner_name or ''
+                        side = (payload.get('fields') or {}).get('side') or 'blue'
+                        await self._sync_intel_ring(conn, server_name, token, item_id,
+                                                    payload.get('title') or '', float(point[0]),
+                                                    float(point[1]), rings, author, side)
+                        checked += 1
+        return checked
+
     async def replace_drawings(self, server_name: str, token: str, layers: dict,
                                wanted_layers: list[str], author_name: str,
                                side: str = 'blue',
                                rings: Optional[dict] = None,
-                               unlabelled_pattern: Optional[str] = None) -> ImportSummary:
+                               unlabelled_pattern: Optional[str] = None,
+                               replace_by_title: bool = True) -> ImportSummary:
         """
         Reimport the configured layers, replacing only what the bridge imported
         before. Website-created geometry and marker intel are untouched: the
@@ -384,6 +411,18 @@ class BridgeStore:
                         await conn.execute(S.DELETE_GEOMETRY, (geometry_id, server_name))
                         await conn.execute(S.TOMBSTONE_ITEM, (item_id,))
                         summary.removed += 1
+
+                    # Anything else titled like an incoming drawing -- copies the
+                    # mapping no longer tracks -- goes too. Player intel and its
+                    # rings never do; they are removed by hand or by expiry.
+                    titles = sorted({r.payload['title'] for r in converted if r.payload.get('title')}
+                                    | {ring['title'] for ring in ring_payloads if ring.get('title')})
+                    if replace_by_title and titles:
+                        cursor = await conn.execute(S.DELETE_SAME_TITLE, (server_name, titles))
+                        dropped = [row[0] for row in await cursor.fetchall()]
+                        if dropped:
+                            await conn.execute(S.TOMBSTONE_BY_GEOMETRY, (server_name, dropped))
+                            summary.same_title = len(dropped)
 
                     for result in converted:
                         cursor = await conn.execute(S.NEXT_GEOMETRY_ID)

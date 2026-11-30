@@ -375,7 +375,8 @@ class BattlegroundBridge(Plugin[BridgeEventListener]):
             server.name, token, _clean(result.get('drawings') or {}), layers,
             author_name='Mission', side='blue',
             rings=config.get('threat_rings'),
-            unlabelled_pattern=config.get('unlabelled_pattern'))
+            unlabelled_pattern=config.get('unlabelled_pattern'),
+            replace_by_title=config.get('replace_by_title', True))
         self.last_import[server.name] = summary
         self.log.info(f"BgBridge: {server.name}: drawings -- {summary.describe()}")
         for note in summary.skipped:
@@ -388,7 +389,7 @@ class BattlegroundBridge(Plugin[BridgeEventListener]):
 
     bgbridge = Group(name="bgbridge", description="Battleground bridge")
 
-    @bgbridge.command(description='Reimport the mission drawings for a server')
+    @bgbridge.command(description='Reimport mission drawings and redraw every threat ring')
     @app_commands.guild_only()
     @utils.app_has_roles(DEFAULT_ADMIN_ROLES)
     async def refresh(self, interaction: discord.Interaction,
@@ -410,7 +411,13 @@ class BattlegroundBridge(Plugin[BridgeEventListener]):
                 return
             self.tokens[server.name] = token
         summary = await self.import_drawings(server, token)
-        detail = f"Drawings on {server.name}: {summary.describe()}."
+        # Player reports keep their place; only their rings are redrawn, to
+        # the current threat_rings settings.
+        checked = await self.store.resync_intel_rings(
+            server.name, self.get_config(server).get('threat_rings'))
+        detail = (f"Drawings on {server.name}: {summary.describe()}.\n"
+                  f"Threat rings re-checked on {checked} player report(s).\n"
+                  f"Removals show on an already-open map after a page reload.")
         if summary.skipped:
             detail += "\nSkipped:\n" + '\n'.join(f"- {note}" for note in summary.skipped[:10])
         await interaction.followup.send(detail[:1900], ephemeral=True)

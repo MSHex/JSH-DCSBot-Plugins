@@ -99,6 +99,36 @@ LIVE_DRAWING_IDS = """
      WHERE server_name = %s AND kind = 'drawing' AND deleted_at IS NULL
 """
 
+#: Every map record on this server titled like one of the incoming drawings,
+#: EXCEPT player info: a live intel report or the ring that belongs to one.
+#: This is what catches copies the mapping no longer tracks -- imports made
+#: before a server rename or node move, an earlier bridge version, or a
+#: website-drawn record carrying a mission label's name. DCS's own labels win.
+DELETE_SAME_TITLE = """
+    DELETE FROM bg_geometry2 g
+     WHERE g.server_name = %s
+       AND (g.data->>'title') = ANY(%s)
+       AND NOT EXISTS (
+            SELECT 1 FROM bgb_items i
+             WHERE i.server_name = g.server_name AND i.geometry_id = g.id
+               AND i.kind IN ('intel', 'ring') AND i.deleted_at IS NULL)
+    RETURNING g.id
+"""
+
+TOMBSTONE_BY_GEOMETRY = """
+    UPDATE bgb_items
+       SET deleted_at = timezone('utc'::text, now())
+     WHERE server_name = %s AND geometry_id = ANY(%s) AND deleted_at IS NULL
+"""
+
+#: Live player reports with their current map data, for re-checking rings.
+LIVE_INTEL_WITH_DATA = """
+    SELECT i.id, i.mission_token, i.owner_name, g.data
+      FROM bgb_items i
+      JOIN bg_geometry2 g ON g.id = i.geometry_id AND g.server_name = i.server_name
+     WHERE i.server_name = %s AND i.kind = 'intel' AND i.deleted_at IS NULL
+"""
+
 LIVE_INTEL_IDS = """
     SELECT id, geometry_id
       FROM bgb_items

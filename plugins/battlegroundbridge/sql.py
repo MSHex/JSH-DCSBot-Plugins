@@ -140,6 +140,29 @@ LIVE_INTEL_WITH_DATA = """
      WHERE i.server_name = %s AND i.kind = 'intel' AND i.deleted_at IS NULL
 """
 
+#: Bridge records whose map row is gone -- deleted from the website, by hand
+#: in the database, or by DCSBattleground itself. Until they are retired the
+#: bridge keeps "updating" a row that no longer exists, so a ring never comes
+#: back.
+TOMBSTONE_ORPHANS = """
+    UPDATE bgb_items i
+       SET deleted_at = timezone('utc'::text, now())
+     WHERE i.server_name = %s AND i.deleted_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM bg_geometry2 g
+                        WHERE g.id = i.geometry_id AND g.server_name = i.server_name)
+    RETURNING i.id
+"""
+
+#: Live rings whose player report has been retired: the circle would
+#: otherwise stay on the map with nothing under it.
+RINGS_OF_RETIRED_INTEL = """
+    SELECT r.id, r.geometry_id
+      FROM bgb_items r
+      JOIN bgb_items p ON p.id = r.parent_id
+     WHERE r.server_name = %s AND r.kind = 'ring' AND r.deleted_at IS NULL
+       AND p.deleted_at IS NOT NULL
+"""
+
 LIVE_INTEL_IDS = """
     SELECT id, geometry_id
       FROM bgb_items

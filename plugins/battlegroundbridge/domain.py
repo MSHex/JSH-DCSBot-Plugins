@@ -562,6 +562,77 @@ def _number(value: Any) -> float:
         return 0.0
 
 
+# --------------------------------------------------------- duplicates
+#
+# "The same record" means the same TYPE, the same NAME and the same PLACE.
+# Place is compared on the latitude/longitude the website stores (posPoint,
+# center, points), never on the text it is displayed in: an MGRS, DMS or DDM
+# reading of one spot is still one spot. A tolerance in metres absorbs the
+# rounding each of those formats introduces.
+
+DEFAULT_DUPLICATE_TOLERANCE_M = 50.0
+
+
+def _metres(a: list, b: list) -> float:
+    """Great-circle distance between two [lat, lon] pairs, in metres."""
+    import math
+    lat1, lon1, lat2, lon2 = map(math.radians, (float(a[0]), float(a[1]),
+                                                float(b[0]), float(b[1])))
+    h = (math.sin((lat2 - lat1) / 2) ** 2
+         + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2)
+    return 2 * 6371008.8 * math.asin(min(1.0, math.sqrt(h)))
+
+
+def _pair(value) -> Optional[list]:
+    try:
+        if value is not None and len(value) == 2:
+            return [float(value[0]), float(value[1])]
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def record_shape(payload: dict) -> Optional[tuple]:
+    """
+    (type, name, points, radius) for a map record, or None if it has no place.
+
+    `name` ignores case and surrounding spaces, so 'SA-11 Kirovsk' and
+    'sa-11 kirovsk ' are one name; an unlabelled drawing's name is ''.
+    """
+    payload = payload or {}
+    fields = payload.get('fields') or {}
+    kind = str(fields.get('type') or '')
+    name = str(payload.get('title') or '').strip().casefold()
+    if kind == 'circle':
+        centre = _pair(fields.get('center'))
+        return (kind, name, [centre], float(fields.get('radius') or 0)) if centre else None
+    if kind in ('zone', 'line', 'border', 'waypoints'):
+        points = [p for p in (_pair(x) for x in fields.get('points') or []) if p]
+        return (kind, name, points, 0.0) if points else None
+    point = _pair(fields.get('posPoint')) or _pair(fields.get('center'))
+    return (kind, name, [point], 0.0) if point else None
+
+
+def same_record(a: dict, b: dict, tolerance_m: float = DEFAULT_DUPLICATE_TOLERANCE_M) -> bool:
+    """Whether two map records are the same type, name and place."""
+    sa, sb = record_shape(a), record_shape(b)
+    if not sa or not sb:
+        return False
+    (ka, na, pa, ra), (kb, nb, pb, rb) = sa, sb
+    if ka != kb or na != nb or len(pa) != len(pb):
+        return False
+    if abs(ra - rb) > tolerance_m:
+        return False
+    return all(_metres(x, y) <= tolerance_m for x, y in zip(pa, pb))
+
+
+def duplicates_of(incoming: list[dict], existing: list[tuple],
+                  tolerance_m: float = DEFAULT_DUPLICATE_TOLERANCE_M) -> list[int]:
+    """IDs from `existing` ([(id, payload)]) that duplicate any `incoming` payload."""
+    return [gid for gid, data in existing
+            if any(same_record(data, new, tolerance_m) for new in incoming)]
+
+
 @dataclass
 class ImportSummary:
     """What a drawing import actually did, for `/bgbridge status` and the log."""
@@ -570,7 +641,7 @@ class ImportSummary:
     approximated: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     removed: int = 0
-    same_title: int = 0
+    duplicates: int = 0
     layers: list[str] = field(default_factory=list)
 
     def describe(self) -> str:
@@ -579,8 +650,8 @@ class ImportSummary:
             parts.append(f"{self.rings} threat rings")
         if self.removed:
             parts.append(f"{self.removed} replaced")
-        if self.same_title:
-            parts.append(f"{self.same_title} older same-name records dropped")
+        if self.duplicates:
+            parts.append(f"{self.duplicates} older duplicates dropped")
         if self.approximated:
             parts.append(f"{len(self.approximated)} approximated")
         if self.skipped:

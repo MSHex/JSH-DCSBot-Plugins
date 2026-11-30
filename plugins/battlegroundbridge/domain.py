@@ -634,6 +634,79 @@ def duplicates_of(incoming: list[dict], existing: list[tuple],
 
 
 @dataclass
+class SyncPlan:
+    """What a mission import does to the drawings the bridge already put on the map."""
+    keep: list = field(default_factory=list)      # [(item_id, geometry_id)]       unchanged
+    update: list = field(default_factory=list)    # [(item_id, geometry_id, key, payload)] moved or edited
+    insert: list = field(default_factory=list)    # [(key, payload)]               new in the mission
+    remove: list = field(default_factory=list)    # [(item_id, geometry_id)]       gone from the mission
+
+
+def drawing_key(name: str, payload: dict) -> tuple:
+    """A mission drawing's identity: its Mission Editor name and its map type."""
+    return (str(name or '').strip().casefold(),
+            str(((payload or {}).get('fields') or {}).get('type') or ''))
+
+
+def _anchor(payload: dict) -> Optional[list]:
+    shape = record_shape(payload)
+    return shape[2][0] if shape and shape[2] else None
+
+
+def plan_mission_sync(incoming: list[tuple], existing: list[tuple]) -> SyncPlan:
+    """
+    Reconcile a fresh mission import with what the last one left on the map.
+
+    `incoming` is [(name, payload)] from the mission now; `existing` is
+    [(item_id, geometry_id, name, payload)] -- the live drawings the bridge
+    imported before. A drawing keeps its map row, and so its ID, as long as
+    one with the same name and type is still in the mission:
+
+    - identical             -> kept, nothing written, so open maps see nothing new
+    - moved or edited       -> its row updated in place, same ID
+    - no longer in mission  -> removed
+    - new                   -> inserted
+
+    Same-named drawings (one label per oil rig, say) pair off nearest first,
+    so moving one of them updates that one and leaves the others alone.
+    """
+    plan = SyncPlan()
+    pool: dict[tuple, list] = {}
+    for item_id, geometry_id, name, payload in existing:
+        pool.setdefault(drawing_key(name, payload), []).append((item_id, geometry_id, payload))
+
+    pending = []
+    for name, payload in incoming:
+        key = drawing_key(name, payload)
+        candidates = pool.get(key) or []
+        same = next((c for c in candidates if c[2] == payload), None)
+        if same:
+            candidates.remove(same)
+            plan.keep.append((same[0], same[1]))
+        else:
+            pending.append((name, key, payload))
+
+    for name, key, payload in pending:
+        candidates = pool.get(key) or []
+        if not candidates:
+            plan.insert.append((name, payload))
+            continue
+        here = _anchor(payload)
+
+        def distance(c):
+            there = _anchor(c[2])
+            return _metres(here, there) if here and there else float('inf')
+
+        best = min(candidates, key=distance)
+        candidates.remove(best)
+        plan.update.append((best[0], best[1], name, payload))
+
+    for candidates in pool.values():
+        plan.remove.extend((c[0], c[1]) for c in candidates)
+    return plan
+
+
+@dataclass
 class ImportSummary:
     """What a drawing import actually did, for `/bgbridge status` and the log."""
     imported: int = 0
@@ -642,14 +715,20 @@ class ImportSummary:
     skipped: list[str] = field(default_factory=list)
     removed: int = 0
     duplicates: int = 0
+    updated: int = 0
+    unchanged: int = 0
     layers: list[str] = field(default_factory=list)
 
     def describe(self) -> str:
-        parts = [f"{self.imported} imported"]
+        parts = [f"{self.imported} new"]
+        if self.updated:
+            parts.append(f"{self.updated} moved or changed")
+        if self.unchanged:
+            parts.append(f"{self.unchanged} unchanged")
         if self.rings:
             parts.append(f"{self.rings} threat rings")
         if self.removed:
-            parts.append(f"{self.removed} replaced")
+            parts.append(f"{self.removed} removed (no longer in the mission)")
         if self.duplicates:
             parts.append(f"{self.duplicates} older duplicates dropped")
         if self.approximated:

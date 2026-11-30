@@ -97,6 +97,21 @@ Two sites with the same name in different places are two sites, and both stay.
 
 `replace_duplicates: false` turns both off.
 
+Since 1.12, mission drawings are **synced**, not re-created. On every mission
+load and every refresh, each drawing the bridge imported is compared with
+the mission as it is now, matched by its Mission Editor name and type:
+
+| In the mission now | On the map |
+| --- | --- |
+| Unchanged | Kept. Same ID, nothing rewritten, so an open map shows no second copy |
+| Moved or edited | Updated in place, same ID; open maps redraw it within seconds |
+| No longer there | Removed |
+| New | Added |
+
+Drawings that share a name (one label per oil rig) pair off nearest-first,
+so moving one rig updates that rig only. Renaming a drawing counts as
+removing the old one and adding a new one.
+
 `/bgbridge refresh` does two things:
 
 1. Re-imports the mission drawings as above.

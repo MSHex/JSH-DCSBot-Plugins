@@ -93,6 +93,30 @@ TOMBSTONE_ITEM = """
     RETURNING geometry_id
 """
 
+#: The mission drawings the last import left on the map, with their data,
+#: for plan_mission_sync to compare against the mission as it is now.
+LIVE_DRAWINGS_WITH_DATA = """
+    SELECT i.id, i.geometry_id, i.title, g.data
+      FROM bgb_items i
+      JOIN bg_geometry2 g ON g.id = i.geometry_id AND g.server_name = i.server_name
+     WHERE i.server_name = %s AND i.kind = 'drawing' AND i.deleted_at IS NULL
+"""
+
+#: A drawing carried over to a new mission load: same row, new owner token.
+RETOKEN_ITEM = """
+    UPDATE bgb_items
+       SET mission_token = %s
+     WHERE id = %s
+"""
+
+#: A drawing moved or edited in the mission: same row, new content.
+RETOKEN_AND_TOUCH_ITEM = """
+    UPDATE bgb_items
+       SET mission_token = %s, title = %s,
+           content_changed_at = timezone('utc'::text, now())
+     WHERE id = %s
+"""
+
 LIVE_DRAWING_IDS = """
     SELECT id, geometry_id
       FROM bgb_items

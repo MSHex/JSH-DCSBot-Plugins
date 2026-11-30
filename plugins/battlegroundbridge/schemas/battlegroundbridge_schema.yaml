@@ -88,6 +88,15 @@ schema;element_schema:
         default shape, so anything a human typed keeps its name. Set to '' to
         label everything.
       example: '^(Polygon|Line|Label|Icon|TextBox)(-\d+)*$'
+    replace_by_title:
+      type: bool
+      nullable: false
+      desc: >-
+        On every drawing import, also drop any map record on this server titled
+        like an incoming mission drawing -- copies from older imports, a node
+        move, or the website -- except player intel and its rings, which are
+        only ever removed by hand or by expiry.
+      example: "true"
     retain_intel_on_mission_change:
       type: bool
       nullable: false

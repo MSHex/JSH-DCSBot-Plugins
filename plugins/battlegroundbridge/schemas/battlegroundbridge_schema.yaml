@@ -7,6 +7,8 @@ schema;threat_rings:
     marker that moves and vanish when its title stops naming a system.
   mapping:
     enabled: {type: bool, nullable: false, desc: "Whether rings are drawn at all.", example: "true"}
+    website_reports: {type: bool, nullable: false, desc: "Also draw rings around reports placed on the Battleground website (default true).", example: "true"}
+    website_seconds: {type: int, nullable: false, range: {min: 5}, desc: "How often the map is checked for new or changed website reports, in seconds (default 15).", example: "15"}
     colour: {type: str, nullable: false, range: {min: 1}, desc: "Default ring colour as a hex string.", example: "#ff0000"}
     label: {type: str, nullable: false, range: {min: 1}, desc: "Ring label. {name} is the matched system.", example: "{name} Range"}
     skip_pattern:

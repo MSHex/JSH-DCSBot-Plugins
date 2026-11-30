@@ -1,4 +1,5 @@
 import asyncio
+import time
 import json
 import discord
 import os
@@ -190,6 +191,10 @@ class Airport(Plugin[AirportEventListener]):
     def __init__(self, bot: DCSServerBot, eventlistener=None):
         super().__init__(bot, eventlistener)
         self.pending: dict[str, asyncio.Future] = {}
+        # Requests the bot gave up waiting for, by request_id: (callback, expiry).
+        # The change may still have been applied -- the reply can sit behind a
+        # slow listener on the master -- so a late reply is reported, not lost.
+        self.late: dict[str, tuple] = {}
         self.airbases: dict[str, list] = {}      # server name -> [{name, category, coalition}]
 
     def enabled(self, server: Server) -> bool:
@@ -203,8 +208,17 @@ class Airport(Plugin[AirportEventListener]):
             f"Airport is disabled on {server.name} (see jsh_airport.yaml).", ephemeral=True)
         return True
 
-    async def warehouse_request(self, server: Server, method: str, args: str, timeout: int = 15) -> dict:
-        """Calls jsh_airport.<method>(request_id, <args>) in the mission and waits for its reply."""
+    async def warehouse_request(self, server: Server, method: str, args: str, timeout: int = 45,
+                                on_late=None) -> dict:
+        """
+        Calls jsh_airport.<method>(request_id, <args>) in the mission and waits for its reply.
+
+        45 s, not 15: the mission answers in milliseconds, but on the master the
+        reply waits in its server's queue until every listener has finished the
+        message before it, for up to 60 s. On 29 Nov a damage applied in 12 ms
+        was still reported to Discord as "no reply". `on_late(data)` is called
+        if the reply turns up after all, within ten minutes.
+        """
         request_id = uuid.uuid4().hex
         future = asyncio.get_running_loop().create_future()
         self.pending[request_id] = future
@@ -239,18 +253,19 @@ class Airport(Plugin[AirportEventListener]):
         try:
             return await asyncio.wait_for(future, timeout)
         except asyncio.TimeoutError:
-            # Name the causes in the order they actually happen, because the bare
-            # "mission.lua isn't loaded" wording sent people looking at the
-            # mission when the usual answer is an uninstalled node or a missed
-            # restart.
+            if on_late:
+                self.late[request_id] = (on_late, time.monotonic() + 600)
+            # The change may well have been applied: say so FIRST, so nobody
+            # repeats a damage that already landed. Then the install causes,
+            # in the order they actually happen.
             return {"ok": False, "timeout": True,
-                    "error": ("no reply from the mission. In order of likelihood: "
-                              "jsh_airport is missing from this node's `opt_plugins`; "
-                              "the bot has not been restarted since it was added "
-                              "(that is when mission.lua is copied to the server); "
-                              "or DCS has not been restarted since the bot was. "
-                              "`dcs.log` on that node says which — look for "
-                              "`Airport: mission.lua NOT FOUND` or `[jsh_airport] loaded`.")}
+                    "error": (f"no reply from the mission within {timeout} s. **It may still "
+                              f"have been applied** -- a busy server can answer late. Don't "
+                              f"repeat it yet: if the reply arrives, the result is posted here. "
+                              f"If nothing ever comes: jsh_airport may be missing from this "
+                              f"node's `opt_plugins`, or the bot or DCS was not restarted after "
+                              f"it was added. `dcs.log` on that node says which -- look for "
+                              f"`Airport: mission.lua NOT FOUND` or `[jsh_airport] loaded`.")}
         finally:
             self.pending.pop(request_id, None)
 
@@ -452,7 +467,7 @@ class Airport(Plugin[AirportEventListener]):
             chunks.append(current)
         return chunks or [[]]
 
-    async def apply_sheet(self, server: Server, airbase: str, level: int) -> dict:
+    async def apply_sheet(self, server: Server, airbase: str, level: int, on_late=None) -> dict:
         """Applies warehouse-lvl<level>.xlsx to the airbase, in chunks. Returns {ok, error, failed}."""
         path = self.sheet_path(server, level)
         if not os.path.exists(path):
@@ -467,14 +482,16 @@ class Airport(Plugin[AirportEventListener]):
         for chunk in chunks:
             preset = {"items": dict(chunk)}
             result = await self.warehouse_request(
-                server, "applyWarehouse", f"{lua_str(airbase)}, {lua_value(preset)}")
+                server, "applyWarehouse", f"{lua_str(airbase)}, {lua_value(preset)}",
+                on_late=on_late)
             if not result.get('ok'):
                 if result.get('failed') is None:
                     return {"ok": False, "error": result.get('error')}   # airbase missing, no reply, ...
                 failed.extend(result['failed'])
         return {"ok": True, "failed": failed}
 
-    async def damage_warehouse(self, server: Server, airbase: str, percent: int) -> dict:
+    async def damage_warehouse(self, server: Server, airbase: str, percent: int,
+                               on_late=None) -> dict:
         """
         Deducts `percent` of whatever is in the airbase warehouse right now.
 
@@ -484,7 +501,7 @@ class Airport(Plugin[AirportEventListener]):
         """
         keep = max(0.0, 1.0 - percent / 100.0)
         return await self.warehouse_request(
-            server, "damageWarehouse", f"{lua_str(airbase)}, {keep!r}")
+            server, "damageWarehouse", f"{lua_str(airbase)}, {keep!r}", on_late=on_late)
 
     @staticmethod
     def failed_note(result: dict) -> str:
@@ -545,7 +562,17 @@ class Airport(Plugin[AirportEventListener]):
             await interaction.followup.send(error, ephemeral=True)
             return
         current = await self.get_level(server, airbase)
-        result = await self.apply_sheet(server, airbase, level.value)
+
+        async def late(data: dict) -> None:
+            # A level is applied in chunks and stops at the first timeout, so a
+            # late reply means that chunk landed but the rest never went.
+            await interaction.followup.send(
+                f"Late reply from {server.name}: part of the level {level.value} update to "
+                f"{airbase} **did apply**, but the update stopped there. Run "
+                f"`/airport level` again to finish it -- applying a level twice is harmless.",
+                ephemeral=True)
+
+        result = await self.apply_sheet(server, airbase, level.value, on_late=late)
         if not result.get('ok'):
             await interaction.followup.send(
                 f"Warehouse update failed: {result.get('error')}", ephemeral=True)
@@ -577,7 +604,17 @@ class Airport(Plugin[AirportEventListener]):
             await interaction.followup.send(error, ephemeral=True)
             return
 
-        result = await self.damage_warehouse(server, airbase, percent.value)
+        async def late(data: dict) -> None:
+            if data.get('ok'):
+                text = (f"Late reply from {server.name}: the {percent.value}% damage to "
+                        f"{airbase} **did apply** -- aircraft and weapons "
+                        f"{data.get('items_before', 0):,} -> {data.get('items_after', 0):,}. "
+                        f"Don't apply it again.")
+            else:
+                text = f"Late reply from {server.name}: {airbase} damage failed: {data.get('error')}"
+            await interaction.followup.send(text, ephemeral=True)
+
+        result = await self.damage_warehouse(server, airbase, percent.value, on_late=late)
         if not result.get('ok'):
             await interaction.followup.send(
                 f"Warehouse damage failed: {result.get('error')}", ephemeral=True)

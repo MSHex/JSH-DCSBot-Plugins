@@ -23,7 +23,7 @@ from .domain import (BRIDGE_ID_START, DEFAULT_DUPLICATE_TOLERANCE_M, duplicates_
                      DEFAULT_UNLABELLED,
                      DEFAULT_RING_SKIP, ImportSummary, build_recon_payload,
                      build_ring_payload, convert_drawing, match_threat_system,
-                     merge_marker_update, plan_mission_sync, Converted, Unsupported)
+                     merge_marker_update, plan_mission_sync, plan_web_rings, Converted, Unsupported)
 
 
 # ------------------------------------------------------------------ outcomes
@@ -372,6 +372,50 @@ class BridgeStore:
                                                     float(point[1]), rings, author, side)
                         checked += 1
         return checked
+
+    async def sync_web_rings(self, server_name: str, rings: Optional[dict]) -> tuple[int, int, int]:
+        """
+        Draw, move and remove threat rings around reports placed on the
+        Battleground website. Returns (added, changed, removed).
+
+        Runs every few seconds, so a ring that is already right is not
+        written: an open map is sent nothing unless something changed.
+        """
+        async with self.lock(server_name):
+            async with self.pool.connection() as conn:
+                async with conn.transaction():
+                    # A ring deleted on the website stays deleted.
+                    await conn.execute(S.DECLINE_MISSING_WEB_RINGS, (server_name,))
+                    cursor = await conn.execute(S.WEBSITE_POINTS, (server_name,))
+                    reports = [(gid, _as_dict(data)) for gid, data in await cursor.fetchall()]
+                    cursor = await conn.execute(S.LIVE_WEB_RINGS, (server_name,))
+                    live = [(item_id, gid, source, _as_dict(data))
+                            for item_id, gid, source, data in await cursor.fetchall()]
+                    cursor = await conn.execute(S.DECLINED_WEB_RINGS, (server_name,))
+                    declined = {(source, title) for source, title in await cursor.fetchall()}
+
+                    plan = plan_web_rings(reports, live, declined, rings)
+                    for item_id, geometry_id in plan.remove:
+                        await conn.execute(S.DELETE_GEOMETRY, (geometry_id, server_name))
+                        await conn.execute(S.TOMBSTONE_ITEM, (item_id,))
+                    for item_id, geometry_id, title, payload in plan.update:
+                        await conn.execute(S.UPDATE_GEOMETRY,
+                                           (json.dumps(payload), geometry_id, server_name))
+                        await conn.execute(S.TOUCH_ITEM_CONTENT, (title, item_id))
+                    for source, title, payload in plan.insert:
+                        cursor = await conn.execute(S.NEXT_GEOMETRY_ID)
+                        geometry_id = int((await cursor.fetchone())[0])
+                        await conn.execute(S.INSERT_GEOMETRY,
+                                           (geometry_id, server_name, json.dumps(payload)))
+                        await conn.execute(S.INSERT_WEB_RING_ITEM,
+                                           (server_name, geometry_id,
+                                            payload['author']['name'], title, source))
+                    if plan.insert or plan.update or plan.remove:
+                        await self._audit(conn, server_name, 'web_rings', None, None, None,
+                                          'Website',
+                                          f"{len(plan.insert)} added, {len(plan.update)} changed, "
+                                          f"{len(plan.remove)} removed")
+        return len(plan.insert), len(plan.update), len(plan.remove)
 
     async def replace_drawings(self, server_name: str, token: str, layers: dict,
                                wanted_layers: list[str], author_name: str,

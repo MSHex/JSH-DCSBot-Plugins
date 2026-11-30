@@ -44,7 +44,7 @@ class Pool:
             async def __aexit__(_,*a): return False
         return C()
 run("DROP DATABASE IF EXISTS bgb_e2e; CREATE DATABASE bgb_e2e;", DSN)
-for f in [BOT/'sql/tables.sql', BOT/'plugins/battleground2/db/tables.sql', ROOT/'db/tables.sql', ROOT/'db/update_v1.2.sql']: run(f.read_text())
+for f in [BOT/'sql/tables.sql', BOT/'plugins/battleground2/db/tables.sql', ROOT/'db/tables.sql', ROOT/'db/update_v1.2.sql', ROOT/'db/update_v1.12.sql']: run(f.read_text())
 run("INSERT INTO servers (server_name) VALUES ('NA');")
 import logging
 cls=[c for n,c in vars(store).items() if isinstance(c,type) and hasattr(c,'replace_drawings')][0]
@@ -70,5 +70,37 @@ async def main():
     assert b==c
     assert run("SELECT count(*) FROM bg_geometry2;")==[[str(len(c))]], 'stray rows'
     print('E2E OK')
+
+    # 1.13: rings around reports placed on the website.
+    RINGS = {'enabled': True, 'systems': {'SA-11': 51275.52}}
+    web = lambda title, lat: json.dumps({'title': title, 'author': {'name': 'Toby'},
+                                         'fields': {'type': 'markpoint', 'posPoint': [lat, 30.0]}})
+    run(f"INSERT INTO bg_geometry2 (id, server_name, data) VALUES (20001, 'NA', {lit(web('SA-11', 32.0))}),"
+        f" (20002, 'NA', {lit(web('Armor', 31.0))});")
+    rings = lambda: run("SELECT i.source_geometry_id, g.data::json->'fields'->>'center' FROM bgb_items i "
+                        "JOIN bg_geometry2 g ON g.id = i.geometry_id WHERE i.kind = 'webring' "
+                        "AND i.deleted_at IS NULL ORDER BY 1;")
+    assert await st.sync_web_rings('NA', RINGS) == (1, 0, 0), 'website SA-11 got no ring'
+    first = rings(); assert first == [['20001', '[32.0, 30.0]']], first
+    assert await st.sync_web_rings('NA', RINGS) == (0, 0, 0), 'a correct ring was rewritten'
+    run(f"UPDATE bg_geometry2 SET data = {lit(web('SA-11', 33.0))} WHERE id = 20001;")
+    assert await st.sync_web_rings('NA', RINGS) == (0, 1, 0), 'moved report did not move ring'
+    assert rings() == [['20001', '[33.0, 30.0]']], rings()
+    # someone deletes the ring on the website: it stays gone ...
+    run("DELETE FROM bg_geometry2 WHERE id IN (SELECT geometry_id FROM bgb_items WHERE kind='webring' AND deleted_at IS NULL);")
+    assert await st.sync_web_rings('NA', RINGS) == (0, 0, 0), 'deleted ring redrawn'
+    # ... and a mission import's orphan sweep does not undo that
+    await st.replace_drawings('NA', 'tok4', L2, [], 'Mission')
+    assert await st.sync_web_rings('NA', RINGS) == (0, 0, 0), 'import un-declined the ring'
+    # ... until the report is renamed
+    run(f"UPDATE bg_geometry2 SET data = {lit(web('SA-11 confirmed', 33.0))} WHERE id = 20001;")
+    assert await st.sync_web_rings('NA', RINGS) == (1, 0, 0), 'renamed report not ringed'
+    # the report deleted on the website takes its ring with it
+    run("DELETE FROM bg_geometry2 WHERE id = 20001;")
+    assert await st.sync_web_rings('NA', RINGS) == (0, 0, 1), 'orphan ring left'
+    assert rings() == []
+    # the bridge never rings its own rows or mission drawings
+    assert run("SELECT count(*) FROM bgb_items WHERE kind='webring' AND source_geometry_id <> 20001;") == [['0']]
+    print('WEB RINGS OK')
 asyncio.run(main())
 run("DROP DATABASE bgb_e2e;", DSN)

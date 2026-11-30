@@ -706,6 +706,75 @@ def plan_mission_sync(incoming: list[tuple], existing: list[tuple]) -> SyncPlan:
     return plan
 
 
+#: Website point types a ring can be drawn around.
+WEBSITE_POINT_TYPES = ('markpoint', 'recon')
+
+
+@dataclass
+class WebRingPlan:
+    """What to do with the rings around reports placed on the website."""
+    insert: list = field(default_factory=list)   # [(source_geometry_id, report_title, payload)]
+    update: list = field(default_factory=list)   # [(item_id, ring_geometry_id, report_title, payload)]
+    remove: list = field(default_factory=list)   # [(item_id, ring_geometry_id)]
+
+
+def plan_web_rings(reports: list[tuple], live: list[tuple], declined: set,
+                   rings: Optional[dict]) -> WebRingPlan:
+    """
+    Rings for reports someone placed on the Battleground website.
+
+    `reports` is [(geometry_id, payload)], every website point on the map.
+    `live` is [(item_id, ring_geometry_id, source_geometry_id, ring_payload)],
+    the rings already drawn for them. `declined` holds (source_geometry_id,
+    report_title) pairs whose ring somebody deleted on the website: that ring
+    is not drawn again until the report is renamed.
+
+    A ring is drawn when the title names a system, moved or resized when the
+    report moves or is renamed, removed when the title stops naming one or
+    the report is deleted. A ring that is already right is left alone, so
+    open maps are sent nothing.
+    """
+    plan = WebRingPlan()
+    rings = rings or {}
+    by_source = {}
+    for item_id, ring_gid, source_gid, payload in live:
+        if source_gid in by_source:            # never two rings for one report
+            plan.remove.append((item_id, ring_gid))
+        else:
+            by_source[source_gid] = (item_id, ring_gid, payload)
+
+    seen = set()
+    for gid, report in reports:
+        seen.add(gid)
+        fields = (report or {}).get('fields') or {}
+        title = str((report or {}).get('title') or '')
+        point = _pair(fields.get('posPoint'))
+        match = None
+        if rings.get('enabled', False) and point:
+            match = match_threat_system(
+                title, rings.get('systems') or {},
+                rings.get('skip_pattern', DEFAULT_RING_SKIP),
+                rings.get('colour', DEFAULT_RING_COLOUR),
+                rings.get('label', DEFAULT_RING_LABEL))
+        existing = by_source.get(gid)
+        if not match:
+            if existing:
+                plan.remove.append((existing[0], existing[1]))
+            continue
+        author = ((report.get('author') or {}).get('name')) or 'Website'
+        payload = build_ring_payload(match, point, author, side=fields.get('side') or 'blue')
+        if existing:
+            if existing[2] != payload:
+                plan.update.append((existing[0], existing[1], title, payload))
+        elif (gid, title) not in declined:
+            plan.insert.append((gid, title, payload))
+
+    for source_gid, (item_id, ring_gid, _) in by_source.items():
+        if source_gid not in seen:
+            plan.remove.append((item_id, ring_gid))
+    return plan
+
+
 @dataclass
 class ImportSummary:
     """What a drawing import actually did, for `/bgbridge status` and the log."""

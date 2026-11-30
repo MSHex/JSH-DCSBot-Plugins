@@ -570,6 +570,7 @@ class ImportSummary:
     approximated: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     removed: int = 0
+    same_title: int = 0
     layers: list[str] = field(default_factory=list)
 
     def describe(self) -> str:
@@ -578,6 +579,8 @@ class ImportSummary:
             parts.append(f"{self.rings} threat rings")
         if self.removed:
             parts.append(f"{self.removed} replaced")
+        if self.same_title:
+            parts.append(f"{self.same_title} older same-name records dropped")
         if self.approximated:
             parts.append(f"{len(self.approximated)} approximated")
         if self.skipped:

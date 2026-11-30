@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from . import sql as S
-from .domain import (BRIDGE_ID_START, DEFAULT_RING_COLOUR, DEFAULT_RING_LABEL,
+from .domain import (BRIDGE_ID_START, DEFAULT_DUPLICATE_TOLERANCE_M, duplicates_of, DEFAULT_RING_COLOUR, DEFAULT_RING_LABEL,
                      DEFAULT_UNLABELLED,
                      DEFAULT_RING_SKIP, ImportSummary, build_recon_payload,
                      build_ring_payload, convert_drawing, match_threat_system,
@@ -115,7 +115,8 @@ class BridgeStore:
     async def upsert_intel(self, server_name: str, token: str, marker_id: int, sequence: int,
                            title: str, description: list[str], mgrs: str, lat: float, lon: float,
                            ucid: str, player_name: str, side: str = 'blue',
-                           rings: Optional[dict] = None) -> Outcome:
+                           rings: Optional[dict] = None, replace_duplicates: bool = True,
+                           tolerance_m: float = DEFAULT_DUPLICATE_TOLERANCE_M) -> Outcome:
         """Create the report for this marker, or move and retitle the existing one."""
         async with self.lock(server_name):
             async with self.pool.connection() as conn:
@@ -172,6 +173,18 @@ class BridgeStore:
                                                 title, lat, lon, rings, player_name, side)
                     await self._audit(conn, server_name, 'create', geometry_id, marker_id,
                                       ucid, player_name, title)
+                    # The same report placed again -- same name, same place --
+                    # replaces the older one rather than stacking on top of it.
+                    if replace_duplicates:
+                        cursor = await conn.execute(S.LIVE_INTEL_GEOMETRY, (server_name, item_id))
+                        older = await cursor.fetchall()
+                        same = set(duplicates_of([payload], [(gid, _as_dict(d)) for _, gid, d in older],
+                                                 tolerance_m))
+                        for old_item, old_gid, data in older:
+                            if old_gid in same:
+                                await self._remove(conn, server_name, old_item, old_gid, None,
+                                                   ucid, player_name,
+                                                   _as_dict(data).get('title'))
                     return Created(geometry_id)
 
     async def delete_by_marker(self, server_name: str, token: str, marker_id: int, sequence: int,
@@ -354,7 +367,8 @@ class BridgeStore:
                                side: str = 'blue',
                                rings: Optional[dict] = None,
                                unlabelled_pattern: Optional[str] = None,
-                               replace_by_title: bool = True) -> ImportSummary:
+                               replace_duplicates: bool = True,
+                               tolerance_m: float = DEFAULT_DUPLICATE_TOLERANCE_M) -> ImportSummary:
         """
         Reimport the configured layers, replacing only what the bridge imported
         before. Website-created geometry and marker intel are untouched: the
@@ -412,17 +426,19 @@ class BridgeStore:
                         await conn.execute(S.TOMBSTONE_ITEM, (item_id,))
                         summary.removed += 1
 
-                    # Anything else titled like an incoming drawing -- copies the
-                    # mapping no longer tracks -- goes too. Player intel and its
-                    # rings never do; they are removed by hand or by expiry.
-                    titles = sorted({r.payload['title'] for r in converted if r.payload.get('title')}
-                                    | {ring['title'] for ring in ring_payloads if ring.get('title')})
-                    if replace_by_title and titles:
-                        cursor = await conn.execute(S.DELETE_SAME_TITLE, (server_name, titles))
-                        dropped = [row[0] for row in await cursor.fetchall()]
+                    # Anything else that is the SAME record as an incoming
+                    # drawing -- same type, same name, same place -- is an older
+                    # copy the mapping no longer tracks, and goes too. Player
+                    # intel and its rings are never candidates here.
+                    if replace_duplicates:
+                        cursor = await conn.execute(S.REPLACEABLE_GEOMETRY, (server_name,))
+                        existing = [(gid, _as_dict(data)) for gid, data in await cursor.fetchall()]
+                        incoming = [r.payload for r in converted] + ring_payloads
+                        dropped = duplicates_of(incoming, existing, tolerance_m)
                         if dropped:
+                            await conn.execute(S.DELETE_GEOMETRY_IDS, (server_name, dropped))
                             await conn.execute(S.TOMBSTONE_BY_GEOMETRY, (server_name, dropped))
-                            summary.same_title = len(dropped)
+                            summary.duplicates = len(dropped)
 
                     for result in converted:
                         cursor = await conn.execute(S.NEXT_GEOMETRY_ID)

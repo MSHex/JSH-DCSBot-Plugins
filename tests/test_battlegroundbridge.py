@@ -660,3 +660,61 @@ def test_a_configured_slot_list_still_matches_numbers():
                                     frozenset({'artillery_commander'}))
     assert not d.is_commander_slot('instructor', None,
                                         frozenset({'artillery_commander'}))
+
+
+class TestDuplicates:
+    """Same type, same name, same place -- whatever format the place was typed in."""
+
+    def point(self, title, lat, lon, kind='markpoint'):
+        fields = dict(d.FIELD_DEFAULTS, type=kind, posPoint=[lat, lon])
+        return {'title': title, 'fields': fields}
+
+    def circle(self, title, lat, lon, radius):
+        fields = dict(d.FIELD_DEFAULTS, type='circle', center=[lat, lon], radius=radius)
+        return {'title': title, 'fields': fields}
+
+    def zone(self, title, points):
+        return {'title': title, 'fields': dict(d.FIELD_DEFAULTS, type='zone', points=points)}
+
+    def test_same_point_is_a_duplicate(self):
+        assert d.same_record(self.point('SA-11 Kirovsk', 30.1, 31.2),
+                             self.point('SA-11 Kirovsk', 30.1, 31.2))
+
+    def test_rounding_of_mgrs_dms_ddm_is_absorbed(self):
+        # 0.0002 deg of latitude is ~22 m: one spot read in two formats.
+        assert d.same_record(self.point('SA-11', 30.1, 31.2), self.point('SA-11', 30.1002, 31.2))
+
+    def test_another_place_is_not(self):
+        # Two sites with the same name are two sites.
+        assert not d.same_record(self.point('SA-11', 30.1, 31.2), self.point('SA-11', 30.2, 31.2))
+
+    def test_name_ignores_case_and_spaces(self):
+        assert d.same_record(self.point('SA-11 Kirovsk', 30.1, 31.2),
+                             self.point(' sa-11 kirovsk', 30.1, 31.2))
+
+    def test_another_name_is_not(self):
+        assert not d.same_record(self.point('SA-11', 30.1, 31.2), self.point('SA-10', 30.1, 31.2))
+
+    def test_another_type_is_not(self):
+        assert not d.same_record(self.point('SA-11', 30.1, 31.2),
+                                 self.point('SA-11', 30.1, 31.2, kind='recon'))
+
+    def test_unlabelled_drawings_match_on_place(self):
+        line = [[30.0, 31.0], [30.5, 31.5]]
+        assert d.same_record(self.zone('', line), self.zone('', [list(p) for p in line]))
+
+    def test_zone_with_a_moved_vertex_is_not(self):
+        assert not d.same_record(self.zone('FEBA', [[30, 31], [30.5, 31.5]]),
+                                 self.zone('FEBA', [[30, 31], [30.6, 31.5]]))
+
+    def test_circle_needs_the_same_radius(self):
+        assert d.same_record(self.circle('SA-11 Range', 30, 31, 51275),
+                             self.circle('SA-11 Range', 30, 31, 51275.4))
+        assert not d.same_record(self.circle('SA-11 Range', 30, 31, 51275),
+                                 self.circle('SA-11 Range', 30, 31, 40000))
+
+    def test_duplicates_of_picks_only_matches(self):
+        new = [self.point('SA-11', 30.1, 31.2)]
+        existing = [(1, self.point('SA-11', 30.1, 31.2)), (2, self.point('SA-11', 35, 35)),
+                    (3, {'title': 'no place', 'fields': {}})]
+        assert d.duplicates_of(new, existing) == [1]

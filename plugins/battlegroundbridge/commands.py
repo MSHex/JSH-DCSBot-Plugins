@@ -73,6 +73,13 @@ class BattlegroundBridge(Plugin[BridgeEventListener]):
         else:
             self.log.debug(message)
 
+    def duplicate_settings(self, server: Server) -> dict:
+        """replace_duplicates (or 1.9's replace_by_title) and the tolerance, in metres."""
+        config = self.get_config(server)
+        on = config.get('replace_duplicates', config.get('replace_by_title', True))
+        return {'replace_duplicates': bool(on),
+                'tolerance_m': float(config.get('duplicate_tolerance_m', 50))}
+
     def admin_roles(self, server: Server) -> list[str]:
         return self.get_config(server).get('admin_roles', DEFAULT_ADMIN_ROLES)
 
@@ -229,7 +236,8 @@ class BattlegroundBridge(Plugin[BridgeEventListener]):
                 title=command.title, description=command.description,
                 mgrs=raw['mgrs'], lat=float(raw['lat']), lon=float(raw['lon']),
                 ucid=ucid, player_name=name,
-                rings=self.get_config(server).get('threat_rings'))
+                rings=self.get_config(server).get('threat_rings'),
+                **self.duplicate_settings(server))
             await self.notify(player, self.describe(outcome))
             return True
 
@@ -376,7 +384,7 @@ class BattlegroundBridge(Plugin[BridgeEventListener]):
             author_name='Mission', side='blue',
             rings=config.get('threat_rings'),
             unlabelled_pattern=config.get('unlabelled_pattern'),
-            replace_by_title=config.get('replace_by_title', True))
+            **self.duplicate_settings(server))
         self.last_import[server.name] = summary
         self.log.info(f"BgBridge: {server.name}: drawings -- {summary.describe()}")
         for note in summary.skipped:

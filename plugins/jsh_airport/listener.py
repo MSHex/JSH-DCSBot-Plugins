@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 from core import EventListener, Server, Status, event
 from typing import TYPE_CHECKING
@@ -62,6 +63,20 @@ class AirportEventListener(EventListener["Airport"]):
         if data.get('airbases'):
             self.plugin.airbases[server.name] = data['airbases']
 
-        future = self.plugin.pending.pop(data.get('request_id'), None)
+        request_id = data.get('request_id')
+        future = self.plugin.pending.pop(request_id, None)
         if future and not future.done():
             future.set_result(data)
+            return
+        # The bot already gave up on this one; the change happened anyway.
+        late = self.plugin.late.pop(request_id, None)
+        if late:
+            callback, expires = late
+            self.log.warning(f"Airport: late reply from {server.name} for {request_id} "
+                             f"(ok={data.get('ok')}); reporting it to the GM")
+            if time.monotonic() < expires:
+                self._spawn(callback(data))
+        # Forget late callbacks nobody will ever answer.
+        now = time.monotonic()
+        for key in [k for k, (_, exp) in self.plugin.late.items() if exp < now]:
+            self.plugin.late.pop(key, None)

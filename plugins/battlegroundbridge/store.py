@@ -266,10 +266,14 @@ class BridgeStore:
 
         if existing:
             ring_item_id, geometry_id, _ = existing
-            await conn.execute(S.UPDATE_GEOMETRY,
-                               (json.dumps(payload), geometry_id, server_name))
-            await conn.execute(S.TOUCH_ITEM_CONTENT, (payload['title'], ring_item_id))
-            return
+            cursor = await conn.execute(S.UPDATE_GEOMETRY,
+                                        (json.dumps(payload), geometry_id, server_name))
+            if cursor.rowcount:
+                await conn.execute(S.TOUCH_ITEM_CONTENT, (payload['title'], ring_item_id))
+                return
+            # The ring's map row is gone (deleted on the website, say): retire
+            # the stale record and draw a new ring below.
+            await conn.execute(S.TOMBSTONE_ITEM, (ring_item_id,))
 
         cursor = await conn.execute(S.NEXT_GEOMETRY_ID)
         geometry_id = int((await cursor.fetchone())[0])
@@ -348,6 +352,13 @@ class BridgeStore:
         async with self.lock(server_name):
             async with self.pool.connection() as conn:
                 async with conn.transaction():
+                    # First forget what is no longer on the map, then take
+                    # down rings left standing over a report that is gone.
+                    await conn.execute(S.TOMBSTONE_ORPHANS, (server_name,))
+                    cursor = await conn.execute(S.RINGS_OF_RETIRED_INTEL, (server_name,))
+                    for ring_item_id, geometry_id in await cursor.fetchall():
+                        await conn.execute(S.DELETE_GEOMETRY, (geometry_id, server_name))
+                        await conn.execute(S.TOMBSTONE_ITEM, (ring_item_id,))
                     cursor = await conn.execute(S.LIVE_INTEL_WITH_DATA, (server_name,))
                     for item_id, token, owner_name, data in await cursor.fetchall():
                         payload = _as_dict(data)

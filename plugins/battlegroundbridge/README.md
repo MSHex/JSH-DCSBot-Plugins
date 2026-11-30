@@ -105,8 +105,10 @@ Two sites with the same name in different places are two sites, and both stay.
    - adds rings that are now due
    - resizes or relabels rings that changed
    - removes rings whose system is no longer listed
+   - since 1.11, redraws a ring that was deleted from the website or the
+     database, and removes a ring whose report was deleted that way
 
-   Use it after editing `threat_rings`.
+   Use it after editing `threat_rings`, or when a ring is missing.
 
 New and changed records show on an open map within a few seconds. **Removed
 records only disappear from a map that's already open after a page reload**

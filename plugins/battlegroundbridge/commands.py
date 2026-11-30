@@ -1,5 +1,6 @@
 import asyncio
 import discord
+import time
 import uuid
 
 from core import Plugin, Group, utils, Server, Status, Player
@@ -18,6 +19,8 @@ RUNNING = [Status.RUNNING, Status.PAUSED]
 #: a question whose answer is almost always "nothing"; above a minute players
 #: assume their marker command failed and type it again.
 POLL_MIN, POLL_MAX = 3, 60
+#: How often reports placed on the website are checked for threat rings.
+WEB_RINGS_DEFAULT, WEB_RINGS_MIN = 15, 5
 DEFAULT_ADMIN_ROLES = ['DCS Admin', 'GameMaster']
 
 
@@ -31,11 +34,61 @@ class BattlegroundBridge(Plugin[BridgeEventListener]):
         #: server name -> last ImportSummary, for /bgbridge status
         self.last_import: dict[str, ImportSummary] = {}
         self.tokens: dict[str, str] = {}
+        self.web_rings_task: Optional[asyncio.Task] = None
+        self.web_rings_due: dict[str, float] = {}
+
+    async def cog_load(self) -> None:
+        await super().cog_load()
+        self.web_rings_task = asyncio.create_task(self.web_rings_loop())
 
     async def cog_unload(self) -> None:
         for task in self.poll_tasks.values():
             task.cancel()
+        if self.web_rings_task:
+            self.web_rings_task.cancel()
         await super().cog_unload()
+
+    # ------------------------------------------------------- website rings
+
+    def web_rings_seconds(self, server: Server) -> Optional[int]:
+        """Seconds between website-ring checks, or None when they are off."""
+        rings = self.get_config(server).get('threat_rings') or {}
+        if not rings.get('enabled', False) or not rings.get('website_reports', True):
+            return None
+        return max(WEB_RINGS_MIN, int(rings.get('website_seconds', WEB_RINGS_DEFAULT)
+                                      or WEB_RINGS_DEFAULT))
+
+    async def sync_web_rings(self, server: Server) -> tuple[int, int, int]:
+        added, changed, removed = await self.store.sync_web_rings(
+            server.name, self.get_config(server).get('threat_rings'))
+        if added or changed or removed:
+            self.detail(server, f"BattlegroundBridge: website rings on {server.name}: "
+                                f"{added} added, {changed} changed, {removed} removed")
+        return added, changed, removed
+
+    async def web_rings_loop(self) -> None:
+        """
+        Rings around reports placed on the website. DCSBattleground tells the
+        bridge nothing, so the map is checked: per server, every
+        threat_rings.website_seconds. Only the database is involved, so this
+        runs whether or not DCS is up.
+        """
+        while True:
+            await asyncio.sleep(WEB_RINGS_MIN)
+            for server in list(self.bot.servers.values()):
+                try:
+                    if not self.enabled(server):
+                        continue
+                    every = self.web_rings_seconds(server)
+                    if every is None or time.monotonic() < self.web_rings_due.get(server.name, 0):
+                        continue
+                    self.web_rings_due[server.name] = time.monotonic() + every
+                    await self.sync_web_rings(server)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as ex:
+                    self.log.warning(f"BattlegroundBridge: website rings on {server.name} "
+                                     f"failed: {ex}")
 
     # ------------------------------------------------------------- config
 
@@ -423,8 +476,14 @@ class BattlegroundBridge(Plugin[BridgeEventListener]):
         # the current threat_rings settings.
         checked = await self.store.resync_intel_rings(
             server.name, self.get_config(server).get('threat_rings'))
+        web = ''
+        if self.web_rings_seconds(server) is not None:
+            added, changed, removed = await self.sync_web_rings(server)
+            web = (f"Website reports: {added} ring(s) added, {changed} changed, "
+                   f"{removed} removed.\n")
         detail = (f"Drawings on {server.name}: {summary.describe()}.\n"
                   f"Threat rings re-checked on {checked} player report(s).\n"
+                  f"{web}"
                   f"Removals show on an already-open map after a page reload.")
         if summary.skipped:
             detail += "\nSkipped:\n" + '\n'.join(f"- {note}" for note in summary.skipped[:10])

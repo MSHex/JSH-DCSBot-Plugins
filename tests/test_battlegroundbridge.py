@@ -617,10 +617,13 @@ class TestDefaultNames:
 class TestImportSummary:
     def test_describe(self):
         summary = d.ImportSummary(imported=12, removed=5, approximated=['a'], skipped=['b', 'c'])
-        assert summary.describe() == '12 imported, 5 replaced, 1 approximated, 2 skipped'
+        assert summary.describe() == ('12 new, 5 removed (no longer in the mission), '
+                                      '1 approximated, 2 skipped')
 
     def test_describe_minimal(self):
-        assert d.ImportSummary(imported=3).describe() == '3 imported'
+        assert d.ImportSummary(imported=3).describe() == '3 new'
+        assert d.ImportSummary(imported=1, updated=2, unchanged=40).describe() == \
+            '1 new, 2 moved or changed, 40 unchanged'
 
 
 # --------------------------------------------------------------- commander slots
@@ -718,3 +721,135 @@ class TestDuplicates:
         existing = [(1, self.point('SA-11', 30.1, 31.2)), (2, self.point('SA-11', 35, 35)),
                     (3, {'title': 'no place', 'fields': {}})]
         assert d.duplicates_of(new, existing) == [1]
+
+
+class TestMissionSync:
+    """1.12: mission drawings keep their map row while they are in the mission."""
+
+    @staticmethod
+    def point(title, lat, lon, kind='markpoint'):
+        return {'title': title, 'fields': {'type': kind, 'posPoint': [lat, lon]}}
+
+    def test_unchanged_drawing_is_kept_not_rewritten(self):
+        p = self.point('Egypt offshore Oil & Gas rigs', 32.09, 30.94)
+        plan = d.plan_mission_sync([('Egypt Oil Platforms', dict(p))],
+                                   [(5, 1005, 'Egypt Oil Platforms', p)])
+        assert plan.keep == [(5, 1005)]
+        assert not plan.update and not plan.insert and not plan.remove
+
+    def test_moved_drawing_is_updated_in_place(self):
+        old = self.point('Rig', 32.09, 30.94)
+        new = self.point('Rig', 32.20, 30.94)
+        plan = d.plan_mission_sync([('Rig', new)], [(5, 1005, 'Rig', old)])
+        assert plan.update == [(5, 1005, 'Rig', new)]
+        assert not plan.keep and not plan.insert and not plan.remove
+
+    def test_drawing_gone_from_mission_is_removed(self):
+        plan = d.plan_mission_sync([], [(5, 1005, 'Rig', self.point('Rig', 1, 1))])
+        assert plan.remove == [(5, 1005)]
+
+    def test_new_drawing_is_inserted(self):
+        p = self.point('FARP', 1, 1)
+        plan = d.plan_mission_sync([('FARP', p)], [])
+        assert plan.insert == [('FARP', p)]
+
+    def test_name_is_case_and_space_insensitive_but_type_matters(self):
+        p = self.point('Rig', 1, 1)
+        plan = d.plan_mission_sync([(' rig ', p)], [(5, 1005, 'Rig', p)])
+        assert plan.keep == [(5, 1005)]
+        zone = {'title': 'Rig', 'fields': {'type': 'zone', 'points': [[1, 1], [1, 2], [2, 2]]}}
+        plan = d.plan_mission_sync([('Rig', zone)], [(5, 1005, 'Rig', p)])
+        assert plan.insert == [('Rig', zone)] and plan.remove == [(5, 1005)]
+
+    def test_same_named_drawings_pair_off_nearest_first(self):
+        a, b, c = (self.point('Rig', 32, 30), self.point('Rig', 33, 30), self.point('Rig', 34, 30))
+        b_moved = self.point('Rig', 33.01, 30)
+        plan = d.plan_mission_sync([('Rig', a), ('Rig', b_moved), ('Rig', c)],
+                                   [(1, 101, 'Rig', a), (2, 102, 'Rig', b), (3, 103, 'Rig', c)])
+        assert sorted(plan.keep) == [(1, 101), (3, 103)]
+        assert plan.update == [(2, 102, 'Rig', b_moved)]
+        assert not plan.insert and not plan.remove
+
+    def test_one_of_several_same_named_removed(self):
+        a, b = self.point('Rig', 32, 30), self.point('Rig', 33, 30)
+        plan = d.plan_mission_sync([('Rig', b)], [(1, 101, 'Rig', a), (2, 102, 'Rig', b)])
+        assert plan.keep == [(2, 102)] and plan.remove == [(1, 101)]
+
+
+class TestWebRings:
+    """1.13: rings around reports placed on the Battleground website."""
+    RINGS = {'enabled': True, 'systems': {'SA-11': 51275.52, 'SA-10': 119265.836}}
+
+    @staticmethod
+    def report(title, lat=32.0, lon=30.0, author='Toby', kind='markpoint'):
+        return {'title': title, 'author': {'name': author},
+                'fields': {'type': kind, 'posPoint': [lat, lon], 'side': 'blue'}}
+
+    def ring_for(self, report):
+        return d.plan_web_rings([(500, report)], [], set(), self.RINGS).insert[0][2]
+
+    def test_sam_report_gets_a_ring(self):
+        plan = d.plan_web_rings([(500, self.report('SA-11'))], [], set(), self.RINGS)
+        (source, title, payload), = plan.insert
+        assert (source, title) == (500, 'SA-11')
+        assert payload['fields']['type'] == 'circle'
+        assert payload['fields']['radius'] == 51275.52
+        assert payload['fields']['center'] == [32.0, 30.0]
+        assert payload['author']['name'] == 'Toby'
+
+    def test_recon_reports_count_too(self):
+        plan = d.plan_web_rings([(500, self.report('SA-10 site', kind='recon'))], [], set(), self.RINGS)
+        assert len(plan.insert) == 1
+
+    def test_non_sam_report_gets_nothing(self):
+        plan = d.plan_web_rings([(500, self.report('Armor'))], [], set(), self.RINGS)
+        assert not plan.insert and not plan.update and not plan.remove
+
+    def test_rings_disabled_draws_nothing(self):
+        plan = d.plan_web_rings([(500, self.report('SA-11'))], [], set(), {'enabled': False})
+        assert not plan.insert
+
+    def test_correct_ring_is_left_alone(self):
+        r = self.report('SA-11')
+        plan = d.plan_web_rings([(500, r)], [(7, 1007, 500, self.ring_for(r))], set(), self.RINGS)
+        assert not plan.insert and not plan.update and not plan.remove
+
+    def test_moved_report_moves_its_ring(self):
+        old, new = self.report('SA-11'), self.report('SA-11', lat=33.0)
+        plan = d.plan_web_rings([(500, new)], [(7, 1007, 500, self.ring_for(old))], set(), self.RINGS)
+        (item, gid, title, payload), = plan.update
+        assert (item, gid, title) == (7, 1007, 'SA-11')
+        assert payload['fields']['center'] == [33.0, 30.0]
+
+    def test_renamed_to_another_system_resizes(self):
+        old, new = self.report('SA-11'), self.report('SA-10')
+        plan = d.plan_web_rings([(500, new)], [(7, 1007, 500, self.ring_for(old))], set(), self.RINGS)
+        assert plan.update[0][3]['fields']['radius'] == 119265.836
+
+    def test_renamed_to_non_sam_removes(self):
+        old = self.report('SA-11')
+        plan = d.plan_web_rings([(500, self.report('empty revetment'))],
+                                [(7, 1007, 500, self.ring_for(old))], set(), self.RINGS)
+        assert plan.remove == [(7, 1007)]
+
+    def test_deleted_report_removes_its_ring(self):
+        plan = d.plan_web_rings([], [(7, 1007, 500, self.ring_for(self.report('SA-11')))],
+                                set(), self.RINGS)
+        assert plan.remove == [(7, 1007)]
+
+    def test_ring_deleted_by_hand_is_not_redrawn_until_renamed(self):
+        r = self.report('SA-11')
+        assert not d.plan_web_rings([(500, r)], [], {(500, 'SA-11')}, self.RINGS).insert
+        renamed = self.report('SA-11 confirmed')
+        assert d.plan_web_rings([(500, renamed)], [], {(500, 'SA-11')}, self.RINGS).insert
+
+    def test_skip_pattern_applies(self):
+        plan = d.plan_web_rings([(500, self.report('SA-11 Range'))], [], set(), self.RINGS)
+        assert not plan.insert
+
+    def test_two_rings_for_one_report_keeps_one(self):
+        r = self.report('SA-11')
+        ring = self.ring_for(r)
+        plan = d.plan_web_rings([(500, r)], [(7, 1007, 500, ring), (8, 1008, 500, ring)],
+                                set(), self.RINGS)
+        assert plan.remove == [(8, 1008)] and not plan.insert and not plan.update

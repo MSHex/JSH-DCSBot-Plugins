@@ -93,6 +93,30 @@ TOMBSTONE_ITEM = """
     RETURNING geometry_id
 """
 
+#: The mission drawings the last import left on the map, with their data,
+#: for plan_mission_sync to compare against the mission as it is now.
+LIVE_DRAWINGS_WITH_DATA = """
+    SELECT i.id, i.geometry_id, i.title, g.data
+      FROM bgb_items i
+      JOIN bg_geometry2 g ON g.id = i.geometry_id AND g.server_name = i.server_name
+     WHERE i.server_name = %s AND i.kind = 'drawing' AND i.deleted_at IS NULL
+"""
+
+#: A drawing carried over to a new mission load: same row, new owner token.
+RETOKEN_ITEM = """
+    UPDATE bgb_items
+       SET mission_token = %s
+     WHERE id = %s
+"""
+
+#: A drawing moved or edited in the mission: same row, new content.
+RETOKEN_AND_TOUCH_ITEM = """
+    UPDATE bgb_items
+       SET mission_token = %s, title = %s,
+           content_changed_at = timezone('utc'::text, now())
+     WHERE id = %s
+"""
+
 LIVE_DRAWING_IDS = """
     SELECT id, geometry_id
       FROM bgb_items
@@ -109,7 +133,7 @@ REPLACEABLE_GEOMETRY = """
        AND NOT EXISTS (
             SELECT 1 FROM bgb_items i
              WHERE i.server_name = g.server_name AND i.geometry_id = g.id
-               AND i.kind IN ('intel', 'ring') AND i.deleted_at IS NULL)
+               AND i.kind IN ('intel', 'ring', 'webring') AND i.deleted_at IS NULL)
 """
 
 #: Live player reports with their data, for spotting a re-placed duplicate.
@@ -147,7 +171,7 @@ LIVE_INTEL_WITH_DATA = """
 TOMBSTONE_ORPHANS = """
     UPDATE bgb_items i
        SET deleted_at = timezone('utc'::text, now())
-     WHERE i.server_name = %s AND i.deleted_at IS NULL
+     WHERE i.server_name = %s AND i.deleted_at IS NULL AND i.kind <> 'webring'
        AND NOT EXISTS (SELECT 1 FROM bg_geometry2 g
                         WHERE g.id = i.geometry_id AND g.server_name = i.server_name)
     RETURNING i.id
@@ -219,4 +243,53 @@ AUDIT = """
     INSERT INTO bgb_audit (server_name, action, geometry_id, marker_id,
                            actor_ucid, actor_name, detail)
     VALUES (%s, %s, %s, %s, %s, %s, %s)
+"""
+
+
+# --------------------------------------------------------------- website rings
+
+#: Points placed on the Battleground website: on this server's map, not from
+#: the mission, and not created by the bridge (nothing in bgb_items for them,
+#: in any state).
+WEBSITE_POINTS = """
+    SELECT g.id, g.data
+      FROM bg_geometry2 g
+     WHERE g.server_name = %s
+       AND g.data->'fields'->>'type' IN ('markpoint', 'recon')
+       AND COALESCE(g.data->'author'->>'name', '') <> 'Mission'
+       AND NOT EXISTS (SELECT 1 FROM bgb_items i
+                        WHERE i.server_name = g.server_name AND i.geometry_id = g.id)
+"""
+
+#: Rings the bridge drew around website reports, with their current data.
+LIVE_WEB_RINGS = """
+    SELECT i.id, i.geometry_id, i.source_geometry_id, g.data
+      FROM bgb_items i
+      JOIN bg_geometry2 g ON g.id = i.geometry_id AND g.server_name = i.server_name
+     WHERE i.server_name = %s AND i.kind = 'webring' AND i.deleted_at IS NULL
+"""
+
+#: Website rings somebody deleted on the website, by report and the report's
+#: title at the time. Not redrawn until the report is renamed.
+DECLINED_WEB_RINGS = """
+    SELECT DISTINCT i.source_geometry_id, i.title
+      FROM bgb_items i
+     WHERE i.server_name = %s AND i.kind = 'webring' AND i.deleted_at IS NOT NULL
+       AND i.declined
+"""
+
+#: Live website rings whose map row is gone: deleted on the website by hand.
+#: Marked declined so they stay gone.
+DECLINE_MISSING_WEB_RINGS = """
+    UPDATE bgb_items i
+       SET deleted_at = timezone('utc'::text, now()), declined = true
+     WHERE i.server_name = %s AND i.kind = 'webring' AND i.deleted_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM bg_geometry2 g
+                        WHERE g.id = i.geometry_id AND g.server_name = i.server_name)
+"""
+
+INSERT_WEB_RING_ITEM = """
+    INSERT INTO bgb_items (server_name, mission_token, kind, geometry_id,
+                           owner_name, title, source_geometry_id)
+    VALUES (%s, '', 'webring', %s, %s, %s, %s)
 """

@@ -76,15 +76,24 @@ try:
     INSERT INTO bgb_items (server_name, mission_token, kind, geometry_id, parent_id)
       VALUES ('NA', 't', 'ring', 4, 50);
     """, db)
-    dropped = sorted(int(r[0]) for r in q(db, S.DELETE_SAME_TITLE, 'NA', ['SA-11 Kirovsk', 'SA-11 ring']))
-    eq("same-name website copy and untracked orphan are dropped", dropped, [1, 2])
-    eq("player intel, its ring, other titles and other servers stay",
+    cands = sorted(int(r[0]) for r in q(db, S.REPLACEABLE_GEOMETRY, 'NA'))
+    eq("replaceable: everything on the server except live player intel and its ring",
+       cands, [1, 2, 5])
+    q(db, S.DELETE_GEOMETRY_IDS, 'NA', [1, 2])
+    dropped = [1, 2]
+    eq("DELETE_GEOMETRY_IDS removes exactly those, on this server only",
        sorted(int(r[0]) for r in run("SELECT id FROM bg_geometry2;", db)), [3, 4, 5, 6])
+    q(db, S.DELETE_GEOMETRY_IDS, 'Other', [3])
+    eq("...and cannot reach another server's id",
+       run("SELECT count(*) FROM bg_geometry2 WHERE id = 3;", db), [['1']])
     q(db, S.TOMBSTONE_BY_GEOMETRY, 'NA', dropped)
     eq("the dropped orphan's mapping is tombstoned",
        run("SELECT count(*) FROM bgb_items WHERE geometry_id = 2 AND deleted_at IS NOT NULL;", db), [['1']])
     eq("the intel's mapping is untouched",
        run("SELECT count(*) FROM bgb_items WHERE id = 50 AND deleted_at IS NULL;", db), [['1']])
+    eq("other live intel, excluding the report just created",
+       [r[:2] for r in q(db, S.LIVE_INTEL_GEOMETRY, 'NA', 999)], [['50', '3']])
+    eq("...and the new report itself is excluded", q(db, S.LIVE_INTEL_GEOMETRY, 'NA', 50), [])
     rows = q(db, S.LIVE_INTEL_WITH_DATA, 'NA')
     eq("live intel comes back with its map data for the ring resync",
        [(r[0], r[1], r[2]) for r in rows], [('50', 't', 'Curse')])

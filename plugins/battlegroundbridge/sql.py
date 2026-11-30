@@ -99,20 +99,31 @@ LIVE_DRAWING_IDS = """
      WHERE server_name = %s AND kind = 'drawing' AND deleted_at IS NULL
 """
 
-#: Every map record on this server titled like one of the incoming drawings,
-#: EXCEPT player info: a live intel report or the ring that belongs to one.
-#: This is what catches copies the mapping no longer tracks -- imports made
-#: before a server rename or node move, an earlier bridge version, or a
-#: website-drawn record carrying a mission label's name. DCS's own labels win.
-DELETE_SAME_TITLE = """
-    DELETE FROM bg_geometry2 g
+#: Every map record on this server that is NOT a live player report or a ring
+#: belonging to one, with its data -- the candidates a new drawing may replace
+#: when it is the same type, name and place (domain.duplicates_of).
+REPLACEABLE_GEOMETRY = """
+    SELECT g.id, g.data
+      FROM bg_geometry2 g
      WHERE g.server_name = %s
-       AND (g.data->>'title') = ANY(%s)
        AND NOT EXISTS (
             SELECT 1 FROM bgb_items i
              WHERE i.server_name = g.server_name AND i.geometry_id = g.id
                AND i.kind IN ('intel', 'ring') AND i.deleted_at IS NULL)
-    RETURNING g.id
+"""
+
+#: Live player reports with their data, for spotting a re-placed duplicate.
+LIVE_INTEL_GEOMETRY = """
+    SELECT i.id, i.geometry_id, g.data
+      FROM bgb_items i
+      JOIN bg_geometry2 g ON g.id = i.geometry_id AND g.server_name = i.server_name
+     WHERE i.server_name = %s AND i.kind = 'intel' AND i.deleted_at IS NULL
+       AND i.id <> %s
+"""
+
+DELETE_GEOMETRY_IDS = """
+    DELETE FROM bg_geometry2
+     WHERE server_name = %s AND id = ANY(%s)
 """
 
 TOMBSTONE_BY_GEOMETRY = """

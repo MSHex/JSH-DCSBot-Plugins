@@ -88,15 +88,30 @@ schema;element_schema:
         default shape, so anything a human typed keeps its name. Set to '' to
         label everything.
       example: '^(Polygon|Line|Label|Icon|TextBox)(-\d+)*$'
-    replace_by_title:
+    replace_duplicates:
       type: bool
       nullable: false
       desc: >-
-        On every drawing import, also drop any map record on this server titled
-        like an incoming mission drawing -- copies from older imports, a node
-        move, or the website -- except player intel and its rings, which are
-        only ever removed by hand or by expiry.
+        Drop an older map record when a new one is the SAME record: same type
+        (point, circle, zone, line, report), same name, same place. Positions
+        are compared on latitude/longitude, so MGRS, DMS and DDM readings of
+        one spot match. Applies to mission drawings on every import (except
+        player reports and their rings, which an import never touches), and to
+        a player report placed again where an identical one already is.
       example: "true"
+    replace_by_title:
+      type: bool
+      nullable: false
+      desc: Old name for replace_duplicates (1.9). Still read if replace_duplicates is absent.
+      example: "true"
+    duplicate_tolerance_m:
+      type: number
+      nullable: false
+      range: {min: 0}
+      desc: >-
+        How far apart, in metres, two records may be and still count as the same
+        place. Covers the rounding of MGRS, DMS and DDM.
+      example: "50"
     retain_intel_on_mission_change:
       type: bool
       nullable: false

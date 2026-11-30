@@ -74,20 +74,28 @@ Drawings on the **Common** layer are imported to blue on every new mission, on
 the first successful initialisation after a bot restart, and on
 `/bgbridge refresh`.
 
-### Replacing by name
+### Replacing duplicates
 
-Each import replaces the previous one. Since 1.9 it also **drops any older map
-record on that server with the same title as an incoming drawing**:
+Each import replaces the previous one. Since 1.10 it also drops any older map
+record on that server that is the **same record** as an incoming drawing:
 
-- copies from imports the bridge has lost track of (an earlier version, a
-  server rename or node move)
-- a website-drawn record that carries a mission label's name
+- **same type:** point, circle, zone, line
+- **same name:** case and surrounding spaces ignored; an unlabelled drawing's
+  name is blank
+- **same place:** compared on the latitude and longitude the website stores,
+  so an MGRS, DMS or DDM reading of one spot is one spot. `duplicate_tolerance_m`
+  (default 50 m) absorbs each format's rounding. A circle must also have the
+  same radius, and a zone or line the same vertices.
 
-The mission's own labels win. **Player information is never touched this
-way**: intel reports from F10 markers, and the threat rings attached to them,
-are only removed by hand (`/bgbridge delete`, the website) or by
-`intel_expiry_hours`. Set `replace_by_title: false` to go back to replacing
-only what the current mapping tracks.
+Two sites with the same name in different places are two sites, and both stay.
+
+**Player reports:**
+- **An import never touches them.** Intel from F10 markers, and its rings, are
+  removed by hand (`/bgbridge delete`, the website) or by `intel_expiry_hours`.
+- **A report placed again** with the same name in the same place as a live one
+  replaces it, so re-marking a site doesn't stack copies.
+
+`replace_duplicates: false` turns both off.
 
 `/bgbridge refresh` does two things:
 

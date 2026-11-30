@@ -58,7 +58,8 @@ db = re.sub(r'dbname=\S+', f'dbname={DB}', DSN)
 try:
     for f in [BOT / 'sql/tables.sql', BOT / 'plugins/battleground2/db/tables.sql',
               ROOT / 'plugins/battlegroundbridge/db/tables.sql',
-              ROOT / 'plugins/battlegroundbridge/db/update_v1.2.sql']:
+              ROOT / 'plugins/battlegroundbridge/db/update_v1.2.sql',
+              ROOT / 'plugins/battlegroundbridge/db/update_v1.12.sql']:
         run(f.read_text(), db)
     run("""
     INSERT INTO servers (server_name) VALUES ('NA'), ('Other');

@@ -46,6 +46,11 @@ DEFAULT:
   # SA10 and SA 10; longer designations win, so SA-10 is never matched as SA-1.
   threat_rings:
     enabled: false
+    # Rings around reports placed on the Battleground website too, checked
+    # every website_seconds. A ring deleted on the website stays deleted
+    # until its report is renamed.
+    website_reports: true
+    website_seconds: 15
     colour: "#ff0000"
     label: "{name} Range"
     # Titles matching this never get a ring, so a point already describing a

@@ -74,6 +74,36 @@ Drawings on the **Common** layer are imported to blue on every new mission, on
 the first successful initialisation after a bot restart, and on
 `/bgbridge refresh`.
 
+### Replacing by name
+
+Each import replaces the previous one. Since 1.9 it also **drops any older map
+record on that server with the same title as an incoming drawing**:
+
+- copies from imports the bridge has lost track of (an earlier version, a
+  server rename or node move)
+- a website-drawn record that carries a mission label's name
+
+The mission's own labels win. **Player information is never touched this
+way**: intel reports from F10 markers, and the threat rings attached to them,
+are only removed by hand (`/bgbridge delete`, the website) or by
+`intel_expiry_hours`. Set `replace_by_title: false` to go back to replacing
+only what the current mapping tracks.
+
+`/bgbridge refresh` does two things:
+
+1. Re-imports the mission drawings as above.
+2. Redraws the threat ring of every live player report to the **current**
+   `threat_rings` settings:
+   - adds rings that are now due
+   - resizes or relabels rings that changed
+   - removes rings whose system is no longer listed
+
+   Use it after editing `threat_rings`.
+
+New and changed records show on an open map within a few seconds. **Removed
+records only disappear from a map that's already open after a page reload**
+(see Known limits).
+
 | DCS drawing | Becomes | Notes |
 | --- | --- | --- |
 | Open line / polyline | `line` | Curved line modes are drawn straight between the exported vertices. |
@@ -212,7 +242,7 @@ on every import, like the drawings themselves.
 
 | Command | Role |
 | --- | --- |
-| `/bgbridge refresh` | `admin_roles` |
+| `/bgbridge refresh` (drawings, same-name cleanup, threat rings) | `admin_roles` |
 | `/bgbridge delete` | `admin_roles` |
 | `/bgbridge status` | `admin_roles` |
 

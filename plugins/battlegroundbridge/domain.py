@@ -634,6 +634,148 @@ def duplicates_of(incoming: list[dict], existing: list[tuple],
 
 
 @dataclass
+class SyncPlan:
+    """What a mission import does to the drawings the bridge already put on the map."""
+    keep: list = field(default_factory=list)      # [(item_id, geometry_id)]       unchanged
+    update: list = field(default_factory=list)    # [(item_id, geometry_id, key, payload)] moved or edited
+    insert: list = field(default_factory=list)    # [(key, payload)]               new in the mission
+    remove: list = field(default_factory=list)    # [(item_id, geometry_id)]       gone from the mission
+
+
+def drawing_key(name: str, payload: dict) -> tuple:
+    """A mission drawing's identity: its Mission Editor name and its map type."""
+    return (str(name or '').strip().casefold(),
+            str(((payload or {}).get('fields') or {}).get('type') or ''))
+
+
+def _anchor(payload: dict) -> Optional[list]:
+    shape = record_shape(payload)
+    return shape[2][0] if shape and shape[2] else None
+
+
+def plan_mission_sync(incoming: list[tuple], existing: list[tuple]) -> SyncPlan:
+    """
+    Reconcile a fresh mission import with what the last one left on the map.
+
+    `incoming` is [(name, payload)] from the mission now; `existing` is
+    [(item_id, geometry_id, name, payload)] -- the live drawings the bridge
+    imported before. A drawing keeps its map row, and so its ID, as long as
+    one with the same name and type is still in the mission:
+
+    - identical             -> kept, nothing written, so open maps see nothing new
+    - moved or edited       -> its row updated in place, same ID
+    - no longer in mission  -> removed
+    - new                   -> inserted
+
+    Same-named drawings (one label per oil rig, say) pair off nearest first,
+    so moving one of them updates that one and leaves the others alone.
+    """
+    plan = SyncPlan()
+    pool: dict[tuple, list] = {}
+    for item_id, geometry_id, name, payload in existing:
+        pool.setdefault(drawing_key(name, payload), []).append((item_id, geometry_id, payload))
+
+    pending = []
+    for name, payload in incoming:
+        key = drawing_key(name, payload)
+        candidates = pool.get(key) or []
+        same = next((c for c in candidates if c[2] == payload), None)
+        if same:
+            candidates.remove(same)
+            plan.keep.append((same[0], same[1]))
+        else:
+            pending.append((name, key, payload))
+
+    for name, key, payload in pending:
+        candidates = pool.get(key) or []
+        if not candidates:
+            plan.insert.append((name, payload))
+            continue
+        here = _anchor(payload)
+
+        def distance(c):
+            there = _anchor(c[2])
+            return _metres(here, there) if here and there else float('inf')
+
+        best = min(candidates, key=distance)
+        candidates.remove(best)
+        plan.update.append((best[0], best[1], name, payload))
+
+    for candidates in pool.values():
+        plan.remove.extend((c[0], c[1]) for c in candidates)
+    return plan
+
+
+#: Website point types a ring can be drawn around.
+WEBSITE_POINT_TYPES = ('markpoint', 'recon')
+
+
+@dataclass
+class WebRingPlan:
+    """What to do with the rings around reports placed on the website."""
+    insert: list = field(default_factory=list)   # [(source_geometry_id, report_title, payload)]
+    update: list = field(default_factory=list)   # [(item_id, ring_geometry_id, report_title, payload)]
+    remove: list = field(default_factory=list)   # [(item_id, ring_geometry_id)]
+
+
+def plan_web_rings(reports: list[tuple], live: list[tuple], declined: set,
+                   rings: Optional[dict]) -> WebRingPlan:
+    """
+    Rings for reports someone placed on the Battleground website.
+
+    `reports` is [(geometry_id, payload)], every website point on the map.
+    `live` is [(item_id, ring_geometry_id, source_geometry_id, ring_payload)],
+    the rings already drawn for them. `declined` holds (source_geometry_id,
+    report_title) pairs whose ring somebody deleted on the website: that ring
+    is not drawn again until the report is renamed.
+
+    A ring is drawn when the title names a system, moved or resized when the
+    report moves or is renamed, removed when the title stops naming one or
+    the report is deleted. A ring that is already right is left alone, so
+    open maps are sent nothing.
+    """
+    plan = WebRingPlan()
+    rings = rings or {}
+    by_source = {}
+    for item_id, ring_gid, source_gid, payload in live:
+        if source_gid in by_source:            # never two rings for one report
+            plan.remove.append((item_id, ring_gid))
+        else:
+            by_source[source_gid] = (item_id, ring_gid, payload)
+
+    seen = set()
+    for gid, report in reports:
+        seen.add(gid)
+        fields = (report or {}).get('fields') or {}
+        title = str((report or {}).get('title') or '')
+        point = _pair(fields.get('posPoint'))
+        match = None
+        if rings.get('enabled', False) and point:
+            match = match_threat_system(
+                title, rings.get('systems') or {},
+                rings.get('skip_pattern', DEFAULT_RING_SKIP),
+                rings.get('colour', DEFAULT_RING_COLOUR),
+                rings.get('label', DEFAULT_RING_LABEL))
+        existing = by_source.get(gid)
+        if not match:
+            if existing:
+                plan.remove.append((existing[0], existing[1]))
+            continue
+        author = ((report.get('author') or {}).get('name')) or 'Website'
+        payload = build_ring_payload(match, point, author, side=fields.get('side') or 'blue')
+        if existing:
+            if existing[2] != payload:
+                plan.update.append((existing[0], existing[1], title, payload))
+        elif (gid, title) not in declined:
+            plan.insert.append((gid, title, payload))
+
+    for source_gid, (item_id, ring_gid, _) in by_source.items():
+        if source_gid not in seen:
+            plan.remove.append((item_id, ring_gid))
+    return plan
+
+
+@dataclass
 class ImportSummary:
     """What a drawing import actually did, for `/bgbridge status` and the log."""
     imported: int = 0
@@ -642,14 +784,20 @@ class ImportSummary:
     skipped: list[str] = field(default_factory=list)
     removed: int = 0
     duplicates: int = 0
+    updated: int = 0
+    unchanged: int = 0
     layers: list[str] = field(default_factory=list)
 
     def describe(self) -> str:
-        parts = [f"{self.imported} imported"]
+        parts = [f"{self.imported} new"]
+        if self.updated:
+            parts.append(f"{self.updated} moved or changed")
+        if self.unchanged:
+            parts.append(f"{self.unchanged} unchanged")
         if self.rings:
             parts.append(f"{self.rings} threat rings")
         if self.removed:
-            parts.append(f"{self.removed} replaced")
+            parts.append(f"{self.removed} removed (no longer in the mission)")
         if self.duplicates:
             parts.append(f"{self.duplicates} older duplicates dropped")
         if self.approximated:

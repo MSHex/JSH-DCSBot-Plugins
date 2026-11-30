@@ -23,7 +23,7 @@ from .domain import (BRIDGE_ID_START, DEFAULT_DUPLICATE_TOLERANCE_M, duplicates_
                      DEFAULT_UNLABELLED,
                      DEFAULT_RING_SKIP, ImportSummary, build_recon_payload,
                      build_ring_payload, convert_drawing, match_threat_system,
-                     merge_marker_update, Converted, Unsupported)
+                     merge_marker_update, plan_mission_sync, plan_web_rings, Converted, Unsupported)
 
 
 # ------------------------------------------------------------------ outcomes
@@ -373,6 +373,50 @@ class BridgeStore:
                         checked += 1
         return checked
 
+    async def sync_web_rings(self, server_name: str, rings: Optional[dict]) -> tuple[int, int, int]:
+        """
+        Draw, move and remove threat rings around reports placed on the
+        Battleground website. Returns (added, changed, removed).
+
+        Runs every few seconds, so a ring that is already right is not
+        written: an open map is sent nothing unless something changed.
+        """
+        async with self.lock(server_name):
+            async with self.pool.connection() as conn:
+                async with conn.transaction():
+                    # A ring deleted on the website stays deleted.
+                    await conn.execute(S.DECLINE_MISSING_WEB_RINGS, (server_name,))
+                    cursor = await conn.execute(S.WEBSITE_POINTS, (server_name,))
+                    reports = [(gid, _as_dict(data)) for gid, data in await cursor.fetchall()]
+                    cursor = await conn.execute(S.LIVE_WEB_RINGS, (server_name,))
+                    live = [(item_id, gid, source, _as_dict(data))
+                            for item_id, gid, source, data in await cursor.fetchall()]
+                    cursor = await conn.execute(S.DECLINED_WEB_RINGS, (server_name,))
+                    declined = {(source, title) for source, title in await cursor.fetchall()}
+
+                    plan = plan_web_rings(reports, live, declined, rings)
+                    for item_id, geometry_id in plan.remove:
+                        await conn.execute(S.DELETE_GEOMETRY, (geometry_id, server_name))
+                        await conn.execute(S.TOMBSTONE_ITEM, (item_id,))
+                    for item_id, geometry_id, title, payload in plan.update:
+                        await conn.execute(S.UPDATE_GEOMETRY,
+                                           (json.dumps(payload), geometry_id, server_name))
+                        await conn.execute(S.TOUCH_ITEM_CONTENT, (title, item_id))
+                    for source, title, payload in plan.insert:
+                        cursor = await conn.execute(S.NEXT_GEOMETRY_ID)
+                        geometry_id = int((await cursor.fetchone())[0])
+                        await conn.execute(S.INSERT_GEOMETRY,
+                                           (geometry_id, server_name, json.dumps(payload)))
+                        await conn.execute(S.INSERT_WEB_RING_ITEM,
+                                           (server_name, geometry_id,
+                                            payload['author']['name'], title, source))
+                    if plan.insert or plan.update or plan.remove:
+                        await self._audit(conn, server_name, 'web_rings', None, None, None,
+                                          'Website',
+                                          f"{len(plan.insert)} added, {len(plan.update)} changed, "
+                                          f"{len(plan.remove)} removed")
+        return len(plan.insert), len(plan.update), len(plan.remove)
+
     async def replace_drawings(self, server_name: str, token: str, layers: dict,
                                wanted_layers: list[str], author_name: str,
                                side: str = 'blue',
@@ -386,8 +430,9 @@ class BridgeStore:
         removal step works from bgb_items rows of kind 'drawing' and nothing
         else.
 
-        DCS is authoritative for these, which is why they are replaced outright
-        rather than merged the way marker intel is.
+        DCS is authoritative for these: since 1.12 each drawing keeps its map
+        row while it is still in the mission, is updated in place when it moves
+        or changes, and is removed when it is gone (domain.plan_mission_sync).
         """
         summary = ImportSummary()
         converted: list[Converted] = []
@@ -428,55 +473,68 @@ class BridgeStore:
                     ring_payloads.append(
                         build_ring_payload(match, centre, author_name, side=side))
 
+        incoming = [(r.name or r.payload['title'], r.payload) for r in converted]
+        incoming += [(ring['title'], ring) for ring in ring_payloads]
+        ring_titles = {ring['title'] for ring in ring_payloads}
+
         async with self.lock(server_name):
             async with self.pool.connection() as conn:
                 async with conn.transaction():
-                    cursor = await conn.execute(S.LIVE_DRAWING_IDS, (server_name,))
-                    for item_id, geometry_id in await cursor.fetchall():
+                    # Records whose map row someone already deleted are
+                    # forgotten first, so they cannot be "kept".
+                    await conn.execute(S.TOMBSTONE_ORPHANS, (server_name,))
+                    cursor = await conn.execute(S.LIVE_DRAWINGS_WITH_DATA, (server_name,))
+                    existing = [(item_id, gid, title, _as_dict(data))
+                                for item_id, gid, title, data in await cursor.fetchall()]
+                    plan = plan_mission_sync(incoming, existing)
+
+                    # Unchanged: nothing written to bg_geometry2, so an open
+                    # map is sent nothing and shows no second copy.
+                    for item_id, _ in plan.keep:
+                        await conn.execute(S.RETOKEN_ITEM, (token, item_id))
+                        summary.unchanged += 1
+
+                    # Moved or edited: the SAME row, new data and a fresh
+                    # `time`, which is what makes open maps redraw it.
+                    for item_id, geometry_id, name, payload in plan.update:
+                        await conn.execute(S.UPDATE_GEOMETRY,
+                                           (json.dumps(payload), geometry_id, server_name))
+                        await conn.execute(S.RETOKEN_AND_TOUCH_ITEM, (token, name, item_id))
+                        summary.updated += 1
+
+                    # Gone from the mission.
+                    for item_id, geometry_id in plan.remove:
                         await conn.execute(S.DELETE_GEOMETRY, (geometry_id, server_name))
                         await conn.execute(S.TOMBSTONE_ITEM, (item_id,))
                         summary.removed += 1
 
-                    # Anything else that is the SAME record as an incoming
-                    # drawing -- same type, same name, same place -- is an older
-                    # copy the mapping no longer tracks, and goes too. Player
-                    # intel and its rings are never candidates here.
+                    # Anything ELSE that is the same record as an incoming
+                    # drawing -- same type, name and place -- is an older copy
+                    # the mapping no longer tracks, and goes too. The rows just
+                    # kept or updated, player intel and its rings never do.
                     if replace_duplicates:
+                        reused = {gid for _, gid in plan.keep} | {u[1] for u in plan.update}
                         cursor = await conn.execute(S.REPLACEABLE_GEOMETRY, (server_name,))
-                        existing = [(gid, _as_dict(data)) for gid, data in await cursor.fetchall()]
-                        incoming = [r.payload for r in converted] + ring_payloads
-                        dropped = duplicates_of(incoming, existing, tolerance_m)
+                        others = [(gid, _as_dict(data)) for gid, data in await cursor.fetchall()
+                                  if gid not in reused]
+                        dropped = duplicates_of([p for _, p in incoming], others, tolerance_m)
                         if dropped:
                             await conn.execute(S.DELETE_GEOMETRY_IDS, (server_name, dropped))
                             await conn.execute(S.TOMBSTONE_BY_GEOMETRY, (server_name, dropped))
                             summary.duplicates = len(dropped)
 
-                    for result in converted:
+                    # New in the mission. Rings are stored as ordinary drawings
+                    # keyed on their own title, so they follow their site.
+                    for name, payload in plan.insert:
                         cursor = await conn.execute(S.NEXT_GEOMETRY_ID)
                         geometry_id = int((await cursor.fetchone())[0])
-                        await conn.execute(
-                            S.INSERT_GEOMETRY,
-                            (geometry_id, server_name, json.dumps(result.payload)))
-                        await conn.execute(
-                            S.INSERT_ITEM,
-                            (server_name, token, 'drawing', None, geometry_id, None,
-                             author_name, result.name or result.payload['title'], None))
+                        await conn.execute(S.INSERT_GEOMETRY,
+                                           (geometry_id, server_name, json.dumps(payload)))
+                        await conn.execute(S.INSERT_ITEM,
+                                           (server_name, token, 'drawing', None, geometry_id,
+                                            None, author_name, name, None))
                         summary.imported += 1
-
-                    # Rings for the point features, stored as ordinary drawings:
-                    # the next import replaces every row this one wrote, so they
-                    # need no parent link and no lifecycle of their own.
-                    for ring in ring_payloads:
-                        cursor = await conn.execute(S.NEXT_GEOMETRY_ID)
-                        geometry_id = int((await cursor.fetchone())[0])
-                        await conn.execute(
-                            S.INSERT_GEOMETRY,
-                            (geometry_id, server_name, json.dumps(ring)))
-                        await conn.execute(
-                            S.INSERT_ITEM,
-                            (server_name, token, 'drawing', None, geometry_id, None,
-                             author_name, ring['title'], None))
-                        summary.rings += 1
+                    summary.rings = sum(1 for name, _ in incoming if name in ring_titles)
 
                     await self._audit(conn, server_name, 'import', None, None, None,
                                       author_name, summary.describe())

@@ -97,6 +97,21 @@ Two sites with the same name in different places are two sites, and both stay.
 
 `replace_duplicates: false` turns both off.
 
+Since 1.12, mission drawings are **synced**, not re-created. On every mission
+load and every refresh, each drawing the bridge imported is compared with
+the mission as it is now, matched by its Mission Editor name and type:
+
+| In the mission now | On the map |
+| --- | --- |
+| Unchanged | Kept. Same ID, nothing rewritten, so an open map shows no second copy |
+| Moved or edited | Updated in place, same ID; open maps redraw it within seconds |
+| No longer there | Removed |
+| New | Added |
+
+Drawings that share a name (one label per oil rig) pair off nearest-first,
+so moving one rig updates that rig only. Renaming a drawing counts as
+removing the old one and adding a new one.
+
 `/bgbridge refresh` does two things:
 
 1. Re-imports the mission drawings as above.
@@ -206,6 +221,25 @@ The radii are **metres and a doctrine choice**, not a physical constant. These
 seed values are the ones JSH was already drawing by hand, so a generated ring
 lands on top of the manual one instead of disagreeing with it. Edit them and
 add systems freely.
+
+### Reports placed on the website
+
+Since 1.13, a point or recon report placed **on the Battleground website**
+gets a ring too. DCSBattleground tells the bridge nothing, so the bridge
+checks the map every `threat_rings.website_seconds` (15 by default):
+
+| On the website | Ring |
+| --- | --- |
+| Report titled with a system (`SA-11`) | Drawn, at the same range and colour as any other |
+| Report moved | Moved with it |
+| Renamed to another system | Resized |
+| Renamed to something else, or deleted | Removed |
+| The ring itself deleted on the website | Stays deleted until the report is renamed |
+
+A ring that is already right is never rewritten, so open maps are only sent
+real changes. `/bgbridge refresh` runs the same check at once. Turn it off with
+`threat_rings.website_reports: false`. Mission drawings, F10 intel and the
+bridge's own rings are never treated as website reports.
 
 ### Friendly coverage
 

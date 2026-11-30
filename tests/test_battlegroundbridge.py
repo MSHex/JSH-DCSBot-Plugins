@@ -617,10 +617,13 @@ class TestDefaultNames:
 class TestImportSummary:
     def test_describe(self):
         summary = d.ImportSummary(imported=12, removed=5, approximated=['a'], skipped=['b', 'c'])
-        assert summary.describe() == '12 imported, 5 replaced, 1 approximated, 2 skipped'
+        assert summary.describe() == ('12 new, 5 removed (no longer in the mission), '
+                                      '1 approximated, 2 skipped')
 
     def test_describe_minimal(self):
-        assert d.ImportSummary(imported=3).describe() == '3 imported'
+        assert d.ImportSummary(imported=3).describe() == '3 new'
+        assert d.ImportSummary(imported=1, updated=2, unchanged=40).describe() == \
+            '1 new, 2 moved or changed, 40 unchanged'
 
 
 # --------------------------------------------------------------- commander slots
@@ -718,3 +721,56 @@ class TestDuplicates:
         existing = [(1, self.point('SA-11', 30.1, 31.2)), (2, self.point('SA-11', 35, 35)),
                     (3, {'title': 'no place', 'fields': {}})]
         assert d.duplicates_of(new, existing) == [1]
+
+
+class TestMissionSync:
+    """1.12: mission drawings keep their map row while they are in the mission."""
+
+    @staticmethod
+    def point(title, lat, lon, kind='markpoint'):
+        return {'title': title, 'fields': {'type': kind, 'posPoint': [lat, lon]}}
+
+    def test_unchanged_drawing_is_kept_not_rewritten(self):
+        p = self.point('Egypt offshore Oil & Gas rigs', 32.09, 30.94)
+        plan = d.plan_mission_sync([('Egypt Oil Platforms', dict(p))],
+                                   [(5, 1005, 'Egypt Oil Platforms', p)])
+        assert plan.keep == [(5, 1005)]
+        assert not plan.update and not plan.insert and not plan.remove
+
+    def test_moved_drawing_is_updated_in_place(self):
+        old = self.point('Rig', 32.09, 30.94)
+        new = self.point('Rig', 32.20, 30.94)
+        plan = d.plan_mission_sync([('Rig', new)], [(5, 1005, 'Rig', old)])
+        assert plan.update == [(5, 1005, 'Rig', new)]
+        assert not plan.keep and not plan.insert and not plan.remove
+
+    def test_drawing_gone_from_mission_is_removed(self):
+        plan = d.plan_mission_sync([], [(5, 1005, 'Rig', self.point('Rig', 1, 1))])
+        assert plan.remove == [(5, 1005)]
+
+    def test_new_drawing_is_inserted(self):
+        p = self.point('FARP', 1, 1)
+        plan = d.plan_mission_sync([('FARP', p)], [])
+        assert plan.insert == [('FARP', p)]
+
+    def test_name_is_case_and_space_insensitive_but_type_matters(self):
+        p = self.point('Rig', 1, 1)
+        plan = d.plan_mission_sync([(' rig ', p)], [(5, 1005, 'Rig', p)])
+        assert plan.keep == [(5, 1005)]
+        zone = {'title': 'Rig', 'fields': {'type': 'zone', 'points': [[1, 1], [1, 2], [2, 2]]}}
+        plan = d.plan_mission_sync([('Rig', zone)], [(5, 1005, 'Rig', p)])
+        assert plan.insert == [('Rig', zone)] and plan.remove == [(5, 1005)]
+
+    def test_same_named_drawings_pair_off_nearest_first(self):
+        a, b, c = (self.point('Rig', 32, 30), self.point('Rig', 33, 30), self.point('Rig', 34, 30))
+        b_moved = self.point('Rig', 33.01, 30)
+        plan = d.plan_mission_sync([('Rig', a), ('Rig', b_moved), ('Rig', c)],
+                                   [(1, 101, 'Rig', a), (2, 102, 'Rig', b), (3, 103, 'Rig', c)])
+        assert sorted(plan.keep) == [(1, 101), (3, 103)]
+        assert plan.update == [(2, 102, 'Rig', b_moved)]
+        assert not plan.insert and not plan.remove
+
+    def test_one_of_several_same_named_removed(self):
+        a, b = self.point('Rig', 32, 30), self.point('Rig', 33, 30)
+        plan = d.plan_mission_sync([('Rig', b)], [(1, 101, 'Rig', a), (2, 102, 'Rig', b)])
+        assert plan.keep == [(2, 102)] and plan.remove == [(1, 101)]

@@ -118,6 +118,25 @@ try:
        sorted(r[1] for r in q(db, S.RINGS_OF_RETIRED_INTEL, 'NA')), ['12', '4'])
     eq("the report that is still on the map is resynced, so it gets a new ring",
        [r[0] for r in q(db, S.LIVE_INTEL_WITH_DATA, 'NA')], ['60'])
+
+    # 1.12: mission sync reads the live drawings with their data, and keeps
+    # a carried-over row under the new mission token.
+    run("""
+    INSERT INTO bg_geometry2 (id, server_name, data) VALUES (20, 'NA', '{"title": "Rig"}');
+    INSERT INTO bgb_items (id, server_name, mission_token, kind, geometry_id, title) VALUES
+      (80, 'NA', 'old', 'drawing', 20, 'Egypt Oil Platforms');
+    """, db)
+    rows = q(db, S.LIVE_DRAWINGS_WITH_DATA, 'NA')
+    eq("live mission drawings come back with name and data",
+       [r for r in rows if r[0] == '80'], [['80', '20', 'Egypt Oil Platforms', '{"title": "Rig"}']])
+    q(db, S.RETOKEN_ITEM, 'new', 80)
+    eq("a kept drawing moves to the new mission token, row unchanged",
+       run("SELECT mission_token, content_changed_at IS NULL OR content_changed_at = created_at FROM bgb_items WHERE id = 80;", db),
+       [['new', 't']])
+    q(db, S.RETOKEN_AND_TOUCH_ITEM, 'newer', 'Rig 2', 80)
+    eq("an updated drawing gets the new token, name and a content timestamp",
+       run("SELECT mission_token, title, content_changed_at > created_at FROM bgb_items WHERE id = 80;", db),
+       [['newer', 'Rig 2', 't']])
 finally:
     run(f"DROP DATABASE IF EXISTS {DB};", DSN)
 

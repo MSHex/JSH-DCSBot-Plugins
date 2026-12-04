@@ -8,8 +8,10 @@ DCSServerBot's documentation.
 
 ## Hard rules
 
-- **Commit as `MSHex <mshex@users.noreply.github.com>`.** Never the real name
-  or personal email. This applies to every commit and PR in any public repo.
+- **Commit identity.** MSHex's work, and any Claude session working for him,
+  commits as `MSHex <mshex@users.noreply.github.com>`. Other contributors
+  (Joker) commit under their own GitHub `…@users.noreply.github.com` address.
+  Never a real name or personal email, in any public repo.
 - **Never commit live config.** Real UCIDs, Discord role names, channel IDs
   and tokens stay out. Sample configs use placeholder instance names
   (`your-instance-name`) and empty UCID lists.
@@ -21,6 +23,30 @@ DCSServerBot's documentation.
 - **Do not modify Foothold either** — it updates frequently. Reach into it
   from injected Lua instead (see `jsh_ranks`' `cbuy:`), so a Foothold update
   can't quietly undo the change.
+
+## Contributing (start here)
+
+Two maintainers: **MSHex** and **Joker**. Open work and handoff notes are in
+[`TODO.md`](TODO.md); read it before starting, and update it in the same PR
+when you finish or find something.
+
+1. Branch from `main`, one plugin and one logical change per PR, and open the
+   PR **against `main`** — never stack PRs on other branches; GitHub merges a
+   stacked PR into its base branch, not `main`.
+2. Bump that plugin's `version.py` (two components, `1.13` → `1.14`); add
+   `db/update_v<old>.sql` if the schema changes.
+3. Run the checks below. A PR that changes behaviour adds a test that fails
+   without the change.
+4. Releases and tags are made by hand on GitHub (see `VERSIONING.md`).
+
+```sh
+python3 -B -m pytest -q tests                 # unit tests
+python3 -B tests/test_plugin_packaging.py     # version / __init__ export
+python3 -B tests/schema_check.py              # every config leaf has desc + example
+python3 -B tests/lua_balance_check.py         # injected Lua is balanced and small
+# SQL checks need a PostgreSQL and a DCSServerBot checkout:
+python3 -B tests/bgb_replace_sql_check.py "host=… dbname=postgres user=postgres" <DCSServerBot dir>
+```
 
 ## DCSServerBot constraints
 

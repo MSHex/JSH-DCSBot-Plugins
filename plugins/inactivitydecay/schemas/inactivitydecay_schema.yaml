@@ -1,0 +1,30 @@
+schema;inactivity_role_ids:
+  type: seq
+  nullable: false
+  sequence:
+    - {type: int, nullable: false, range: {min: 1}, unique: true}
+
+schema;element_schema:
+  type: map
+  nullable: false
+  mapping:
+    enabled: {type: bool, nullable: false}
+    campaign_id: {type: int, nullable: false, range: {min: 1}}
+    pilot_role_id: {type: int, nullable: false, range: {min: 0}}
+    enlisted_role_ids: {include: inactivity_role_ids}
+    e1_role_ids: {include: inactivity_role_ids}
+    officer_role_ids: {include: inactivity_role_ids}
+    exempt_role_ids: {include: inactivity_role_ids}
+    deduction_percent: {type: int, nullable: false, range: {min: 1, max: 100}}
+    removal_months: {type: int, nullable: false, range: {min: 1, max: 60}}
+    rollout_notice_days: {type: int, nullable: false, range: {min: 7, max: 365}}
+    warning_days: {type: int, nullable: false, range: {min: 1, max: 30}}
+    notify_pilot: {type: bool, nullable: false}
+    notify_channel: {type: int, nullable: false, range: {min: 1}}
+
+type: map
+func: check_main_structure
+nullable: false
+mapping:
+  DEFAULT: {include: element_schema}
+  commands: {include: commands_schema}

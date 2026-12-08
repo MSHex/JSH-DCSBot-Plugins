@@ -4,7 +4,9 @@ CREATE TABLE IF NOT EXISTS inactivitydecay_state (
     player_ucid TEXT NOT NULL,
     payload JSONB NOT NULL,
     updated_at TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc'),
-    PRIMARY KEY (campaign_id, discord_id)
+    PRIMARY KEY (campaign_id, discord_id),
+    FOREIGN KEY (player_ucid) REFERENCES players (ucid) ON UPDATE CASCADE ON DELETE CASCADE,
+    FOREIGN KEY (campaign_id) REFERENCES campaigns (id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS inactivitydecay_leave (
     campaign_id INTEGER NOT NULL,
@@ -12,7 +14,8 @@ CREATE TABLE IF NOT EXISTS inactivitydecay_leave (
     until_at TIMESTAMP,
     reason TEXT NOT NULL,
     granted_by BIGINT NOT NULL,
-    PRIMARY KEY (campaign_id, discord_id)
+    PRIMARY KEY (campaign_id, discord_id),
+    FOREIGN KEY (campaign_id) REFERENCES campaigns (id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS inactivitydecay_ledger (
     id BIGSERIAL PRIMARY KEY,
@@ -34,7 +37,9 @@ CREATE TABLE IF NOT EXISTS inactivitydecay_ledger (
     dm_status TEXT,
     display_name TEXT,
     username TEXT,
-    UNIQUE (campaign_id, discord_id, episode, kind, period)
+    UNIQUE (campaign_id, discord_id, episode, kind, period),
+    FOREIGN KEY (player_ucid) REFERENCES players (ucid) ON UPDATE CASCADE ON DELETE CASCADE,
+    FOREIGN KEY (campaign_id) REFERENCES campaigns (id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS inactivitydecay_pending_notices
     ON inactivitydecay_ledger (id) WHERE NOT dm_done OR NOT staff_done;

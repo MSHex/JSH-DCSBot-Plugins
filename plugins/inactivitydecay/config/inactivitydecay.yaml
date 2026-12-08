@@ -1,40 +1,19 @@
 DEFAULT:
   # Fill the Discord role IDs, run /inactivity preview, then enable and restart.
-  enabled: true
+  enabled: false
   campaign_id: 1
-  pilot_role_id: 111111111111111111
+  pilot_role_id: 0       # Required: the Pilot role (Discord Developer Mode > Copy Role ID)
 
   # Add EVERY rank role ID in these groups. Names are comments only.
-  e1_role_ids:      # Required: add the E-1 role ID (separate from enlisted)
-    - 100000000000000001
-  enlisted_role_ids:  # E-2 through E-9S, including any E-9 variants
-    - 100000000000000002 # E-2
-    - 100000000000000003 # E-3
-    - 100000000000000004 # E-4
-    - 100000000000000005 # E-5
-    - 100000000000000006 # E-6
-    - 100000000000000007 # E-7
-    - 100000000000000008 # E-8
-    - 100000000000000009 # E-9
-    - 100000000000000010 # E-9S
-  officer_role_ids:   # O-1 through O-7
-    - 200000000000000001 # O-1
-    - 200000000000000002 # O-2
-    - 200000000000000003 # O-3
-    - 200000000000000004 # O-4
-    - 200000000000000005 # O-5
-    - 200000000000000006 # O-6
-    - 200000000000000007 # O-7
-  exempt_role_ids:    # Optional leave/staff/exemption roles
-    - 200000000000000008 # O-8
-    - 200000000000000009 # O-9
-    - 200000000000000010 # O-10
-    - 200000000000000011 # O-11
+  e1_role_ids: []        # Required: the E-1 role (separate from enlisted)
+  enlisted_role_ids: []  # E-2 through E-9S, including any E-9 variants
+  officer_role_ids: []   # every officer rank role that should decay
+  exempt_role_ids: []    # Optional leave/staff/exemption roles
 
   deduction_percent: 10
   removal_months: 6      # Strictly more than this many months after first assessment
   rollout_notice_days: 7 # Minimum notice on first enrolment; no historical back-charges
   warning_days: 7
-  notify_pilot: true
+  notify_pilot: true     # Warning DMs only; resets/deductions/admin changes never DM
   # Optional staff channel; otherwise the bot's configured audit destination is used.
-  notify_channel: 444444444444444444
+  # notify_channel: 123456789012345678

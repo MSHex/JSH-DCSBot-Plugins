@@ -294,6 +294,22 @@ class AwardAutomation(Plugin):
             )
         if servers:
             return servers[0]['server_name'], 'instance'
+
+        # Not in the instances table (an agent node's instance can be missing
+        # there): ask the running bot, which knows every node's instances
+        # straight from nodes.yaml.
+        live = {
+            server.name
+            for server in self.bot.servers.values()
+            if getattr(getattr(server, 'instance', None), 'name', None) == selector
+        }
+        if len(live) > 1:
+            raise RuntimeError(
+                f"Instance selector '{selector}' maps to multiple servers "
+                f"({', '.join(sorted(live))}); configure an exact server name instead."
+            )
+        if live:
+            return live.pop(), 'instance'
         return None
 
     async def _validate_configuration(self) -> None:

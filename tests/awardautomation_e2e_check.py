@@ -264,12 +264,15 @@ def config(**over):
     return c
 
 
-async def scenario(title, setup, cfg, expect, hardcore=False):
+async def scenario(title, setup, cfg, expect, hardcore=False, live_instances=None):
     print(f'\n{title}')
     _mid.clear()
     fresh_db()
     setup()
     p = make_plugin(cfg, hardcore)
+    for instance, server in (live_instances or {}).items():
+        p.bot.servers[server] = types.SimpleNamespace(name=server, instance=types.SimpleNamespace(name=instance),
+                                                      get_player=lambda **k: None)
     await p._validate_configuration()
     try:
         results = await p.scan()
@@ -396,6 +399,17 @@ async def main():
     def e6b(p, r):
         check('28' not in awards('hc'), f"with one server only 5 sessions count, no medal (got {awards('hc')})")
     await scenario('6b. hardcore.server: a single server still counts only its own sessions', s6, config(), e6b, hardcore=True)
+
+    # 8. An instance the instances table does not know, but the running bot does.
+    def s8():
+        s6()
+        psql("DELETE FROM instances;")
+
+    def e8(p, r):
+        check('28' in awards('hc'), f"instance names resolve through the running bot when the DB lacks them (got {awards('hc')})")
+    live_bot = {'JSH Dedicated Campaign': 'Campaign NA', 'Foothold Alpha': 'Foothold'}
+    two8 = config(); two8['hardcore'] = {'servers': ['JSH Dedicated Campaign', 'Foothold Alpha']}
+    await scenario('8. instance missing from the instances table', s8, two8, e8, hardcore=True, live_instances=live_bot)
 
     print()
     print(f'{len(fails)} failure(s)' if fails else 'all AwardAutomation end-to-end checks passed')

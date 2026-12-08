@@ -1,4 +1,4 @@
-# AwardAutomation 1.8
+# AwardAutomation 1.9
 
 AwardAutomation is a standalone DCSServerBot 3.x plugin. Version 1.6 provides
 the reusable award/credit ledger and automates seven Logbook medals from
@@ -264,6 +264,14 @@ times in schema files` is raised while validating the Cloud plugin's own schema.
 AwardAutomation has its own isolated schema directory and does not load or alter
 Cloud. Check the installed `plugins/cloud/schemas` directory for duplicate or
 stale schema files if that error continues.
+
+## Server and instance names (1.9)
+
+Every `server` / `servers` entry may be a server name (`servers.yaml`, as
+shown in the DCS list) or an instance name (the key under `instances:` in
+`nodes.yaml`). Instance names are looked up in the database and, since 1.9,
+in the running bot too, so an agent node's instance the `instances` table
+lacks still resolves.
 
 ## Statistical rules on several servers (1.8)
 

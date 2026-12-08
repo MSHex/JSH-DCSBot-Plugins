@@ -60,6 +60,10 @@ python3 -B tests/bgb_replace_sql_check.py "host=… dbname=postgres user=postgre
   this way.
 
 Both are covered by `tests/test_plugin_packaging.py`. Run it before tagging.
+`tests/test_plugin_standards.py` checks the rest of DCSServerBot's plugin guide
+(commands defer first, cascading FKs, guarded `mission.lua`, no live IDs in
+sample configs, a Discord Commands table) for the plugins listed in it; add a
+plugin there once it meets the guide.
 
 ### Config
 
@@ -267,6 +271,7 @@ neither MOOSE nor the FunkMan package — only `{X, Z, Alt, AoA}` plus
 | `jsh_awards` | Monthly awards board |
 | `jsh_doctor` | `/jsh doctor`: the silent-mistake checks from this file |
 | `jsh_logistics` | Credits per Foothold delivery and per minute flown in a logistics aircraft |
+| `inactivitydecay` | Monthly credit deduction, then rank and Pilot removal, for inactive Discord pilots |
 
 `rankstatus` imports `jsh_ranks.grants` **lazily, inside the method**: at
 module level it would make rankstatus fail to load without `jsh_ranks`, and

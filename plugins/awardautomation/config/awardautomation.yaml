@@ -9,7 +9,7 @@ DEFAULT:
   # Hardcore exists only on this server. Air Achievement and Air Commendation
   # always use this server and the campaign_id above.
   hardcore:
-    server: DCS.dcs_serverrelease
+    server: your-instance-name
 
   # Safe default for a live server: pilots who already hold both qualifications
   # are registered as locked without receiving a retroactive medal or payout.
@@ -71,7 +71,7 @@ DEFAULT:
       credits: 1500
       air_kills: 50
       scope: server
-      server: DCS.dcs_serverrelease
+      server: your-instance-name
 
     # Optional: evaluated only when the standalone Hardcore plugin is loaded.
     # A qualifying session must be settled, contain at least one completed

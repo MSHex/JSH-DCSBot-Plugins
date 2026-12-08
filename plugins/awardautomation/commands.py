@@ -1484,9 +1484,10 @@ class AwardAutomation(Plugin):
     @utils.app_has_role('DCS Admin')
     @app_commands.describe(user=_("Pilot to inspect"))
     async def automation_status(self, interaction: discord.Interaction, user: discord.Member):
+        await interaction.response.defer(ephemeral=True)
         ucid = await self.bot.get_ucid_by_member(user)
         if not ucid:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 _("User {} is not linked to DCS.").format(user.display_name), ephemeral=True
             )
             return
@@ -1615,7 +1616,7 @@ class AwardAutomation(Plugin):
                 value=_("Unavailable: {}").format(row['hardcore_error']),
                 inline=False,
             )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
     @awardautomation.command(name="scan", description=_("Run the automatic-award check now"))
     @app_commands.guild_only()

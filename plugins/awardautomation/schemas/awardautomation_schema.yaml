@@ -37,7 +37,7 @@ schema;hardcore_settings:
         min: 1
       desc: Server whose Hardcore enrolment the medal is read from. This is the one that wins over a per-rule
         `server`.
-      example: JSH Dynamic Campaign
+      example: your-instance-name
   desc: Where the Hardcore medal reads enrolment from.
 schema;combat_readiness_rule:
   type: map
@@ -84,7 +84,7 @@ schema;combat_readiness_rule:
         min: 1
       desc: Restricts the rule to one server. Deprecated for rules that are campaign-wide; the top-level
         `hardcore.server` wins for the Hardcore medal.
-      example: JSH Dynamic Campaign
+      example: your-instance-name
     qualifications:
       type: map
       nullable: false
@@ -151,7 +151,7 @@ schema;hardcore_rule:
         min: 1
       desc: Restricts the rule to one server. Deprecated for rules that are campaign-wide; the top-level
         `hardcore.server` wins for the Hardcore medal.
-      example: JSH Dynamic Campaign
+      example: your-instance-name
   desc: Rule granting the Hardcore medal.
 schema;air_force_cross_rule:
   type: map
@@ -220,7 +220,7 @@ schema;air_force_cross_rule:
         min: 1
       desc: Restricts the rule to one server. Deprecated for rules that are campaign-wide; the top-level
         `hardcore.server` wins for the Hardcore medal.
-      example: JSH Dynamic Campaign
+      example: your-instance-name
   desc: Rule granting the Air Force Cross.
 schema;airmans_medal_rule:
   type: map
@@ -284,7 +284,7 @@ schema;airmans_medal_rule:
         min: 1
       desc: Restricts the rule to one server. Deprecated for rules that are campaign-wide; the top-level
         `hardcore.server` wins for the Hardcore medal.
-      example: JSH Dynamic Campaign
+      example: your-instance-name
   desc: Rule granting the Airman's Medal.
 schema;aerial_achievement_rule:
   type: map
@@ -346,7 +346,7 @@ schema;aerial_achievement_rule:
         min: 1
       desc: Restricts the rule to one server. Deprecated for rules that are campaign-wide; the top-level
         `hardcore.server` wins for the Hardcore medal.
-      example: JSH Dynamic Campaign
+      example: your-instance-name
   desc: Rule granting the Aerial Achievement Medal.
 schema;combat_action_rule:
   type: map
@@ -408,7 +408,7 @@ schema;combat_action_rule:
         min: 1
       desc: Restricts the rule to one server. Deprecated for rules that are campaign-wide; the top-level
         `hardcore.server` wins for the Hardcore medal.
-      example: JSH Dynamic Campaign
+      example: your-instance-name
   desc: Rule granting the Combat Action Medal.
 schema;element_schema:
   type: map

@@ -1,4 +1,4 @@
-# Plugin "Hardcore" (Hardcore Economy 2.2)
+# Plugin "Hardcore" (Hardcore Economy 2.3)
 
 Hardcore mode and the flight economy: pays credits per completed block of time,
 with deductions for aircraft losses, and revokes Hardcore membership when a
@@ -6,6 +6,16 @@ sortie ends badly outside friendly ground.
 
 Written by **Joker**. 2.1 adds a separate support clock, a telemetry-driven
 protection system, a first-ejection allowance, and mission-side Lua.
+
+## What changed in 2.3
+
+Losses are remembered for the whole mission run. A pilot who dies three
+times, disconnects and reconnects comes back with three losses, and the
+death penalty applies to the new connection's earnings too. The count starts
+again at 0 when the server starts a new mission (a restart or mission change
+writes a new row in DCSServerBot's `missions` table). The receipt shows
+"Counted losses this mission". `db/update_v2.2.sql` adds one column; the bot
+runs it on the first start.
 
 ## What changed in 2.2
 

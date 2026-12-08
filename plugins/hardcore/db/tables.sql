@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS hardcore_sessions (
 
     hardcore_at_start BOOLEAN NOT NULL DEFAULT FALSE,
     hardcore_revoked BOOLEAN NOT NULL DEFAULT FALSE,
-    deaths INTEGER NOT NULL DEFAULT 0,
+    deaths INTEGER NOT NULL DEFAULT 0,             -- running total this mission run
+    inherited_deaths INTEGER NOT NULL DEFAULT 0,   -- carried in from earlier connections
 
     airborne BOOLEAN NOT NULL DEFAULT FALSE,
     last_loss_at TIMESTAMP,

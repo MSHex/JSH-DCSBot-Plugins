@@ -1,4 +1,4 @@
-# AwardAutomation 1.7
+# AwardAutomation 1.8
 
 AwardAutomation is a standalone DCSServerBot 3.x plugin. Version 1.6 provides
 the reusable award/credit ledger and automates seven Logbook medals from
@@ -264,6 +264,25 @@ times in schema files` is raised while validating the Cloud plugin's own schema.
 AwardAutomation has its own isolated schema directory and does not load or alter
 Cloud. Check the installed `plugins/cloud/schemas` directory for duplicate or
 stale schema files if that error continues.
+
+## Statistical rules on several servers (1.8)
+
+Any statistical rule (`air_force_cross`, `airmans_medal`, `aerial_achievement`,
+`combat_action`) with `scope: server` takes a `servers` list. The figures on
+all listed servers are added together:
+
+```yaml
+    aerial_achievement:
+      air_kills: 50
+      scope: server
+      servers:
+        - JSH Dynamic Campaign NA
+        - DCS.dcs_serverrelease
+```
+
+Each server must be in the campaign. A single `server:` still works and keeps
+its progress; switching a rule to a list starts its progress afresh, because
+progress is stored per set of servers.
 
 ## Hardcore on several servers (1.7)
 

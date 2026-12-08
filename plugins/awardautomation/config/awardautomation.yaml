@@ -76,6 +76,10 @@ DEFAULT:
       air_kills: 50
       scope: server
       server: your-instance-name
+      # or several, added together:
+      # servers:
+      #   - your-instance-name
+      #   - your-other-instance
 
     # Optional: evaluated only when the standalone Hardcore plugin is loaded.
     # A qualifying session must be settled, contain at least one completed

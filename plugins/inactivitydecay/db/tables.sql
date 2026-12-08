@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS inactivitydecay_ledger (
     display_name TEXT,
     username TEXT,
     UNIQUE (campaign_id, discord_id, episode, kind, period),
-    FOREIGN KEY (player_ucid) REFERENCES players (ucid) ON UPDATE CASCADE ON DELETE CASCADE,
+    -- No FK on player_ucid: this is the audit trail, and staff events (leave,
+    -- resume, reinstate) are recorded with an empty UCID.
     FOREIGN KEY (campaign_id) REFERENCES campaigns (id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS inactivitydecay_pending_notices

@@ -163,7 +163,15 @@ not per server.
 Nothing to do. On the first start the bot runs `db/update_v1.3.sql`, which adds
 foreign keys to `players` and `campaigns`: a UCID change now carries into the
 plugin's tables, and deleting a player or campaign removes their rows. Existing
-rows are not re-checked, so an old orphan cannot block the upgrade.
+rows are not re-checked, so an old orphan cannot block the upgrade. The ledger
+keeps no player FK: staff events (leave, resume, reinstate) are recorded with
+an empty UCID.
+
+`tests/inactivitydecay_e2e_check.py` runs the real plugin against PostgreSQL
+(fresh install and the 1.3 upgrade) with a simulated Discord guild, over seven
+months: enrolment, warning DMs, monthly 10% deductions, E-1 removal,
+exempt roles, two-UCID skips, a returning pilot, final zeroing and role
+removal (ranks first, Pilot last) and staff notices.
 
 ## Upgrade from 1.0
 

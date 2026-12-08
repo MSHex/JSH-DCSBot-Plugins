@@ -9,7 +9,13 @@ protection system, a first-ejection allowance, and mission-side Lua.
 
 ## What changed in 2.2
 
-Brought up to the DCSServerBot plugin guide: every slash command defers before
+Several instances can run Hardcore. The player commands used to refuse to
+work at all ("must have exactly one server with `enabled: true`") as soon as a
+second instance was enabled; they now use any enabled instance in the running
+campaign, preferring the one the pilot is flying on. Only instances in
+*different* running campaigns are refused, since the buy-in would be ambiguous.
+
+Also brought up to the DCSServerBot plugin guide: every slash command defers before
 touching the database (no more "The application did not respond" on a slow
 query), `lua/mission.lua` loads only where DCSServerBot is present, and the
 sample config uses a placeholder instance name. No schema or config change.
@@ -222,6 +228,13 @@ Unchanged from 2.0, and distinct from every other writer in this repository —
 see the "who writes credits" table in the repository README.
 
 ## Tests
+
+`tests/hardcore_e2e_check.py` runs the real economy against PostgreSQL with
+DCSServerBot's schema: buy-in, block earnings, half-credit carry, ejection
+allowance, revocation, protected losses, support slots, `max_points`, restart
+reconciliation, and server selection with your live `hardcore.yaml`
+(`python3 -B tests/hardcore_e2e_check.py <DCSServerBot> [DSN] [hardcore.yaml]`).
+
 
 From the **repository root**:
 

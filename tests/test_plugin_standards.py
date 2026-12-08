@@ -95,7 +95,7 @@ for name in PLUGINS:
         for m in re.finditer(r'CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\n\);', sql.read_text(), re.S):
             table, body = m.groups()
             for col, master in (('player_ucid', 'players'), ('server_name', 'servers')):
-                if re.search(rf'^\s*{col}\b', body, re.M):
+                if re.search(rf'^\s*{col}\b', body, re.M) and f'No FK on {col}' not in body:
                     check(re.search(rf'FOREIGN KEY \({col}\) REFERENCES {master}\s*\(\w+\)\s*'
                                     r'ON UPDATE CASCADE ON DELETE CASCADE', body),
                           f'{name}: {table}.{col} has no cascading FK to {master}')

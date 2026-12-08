@@ -1,7 +1,9 @@
 -- 1.3 -> 1.4: foreign keys, per the DCSServerBot plugin guide.
 --
--- A UCID change in players now carries into these tables (ON UPDATE CASCADE),
--- and deleting a player or a campaign removes their rows. NOT VALID: existing
+-- A UCID change in players now carries into the state table (ON UPDATE CASCADE),
+-- and deleting a campaign removes its rows. The ledger keeps no FK on
+-- player_ucid: it is the audit trail, and staff events carry an empty UCID.
+-- NOT VALID: existing
 -- rows are not re-checked, so an orphan left by an earlier version cannot stop
 -- the upgrade; new and updated rows are checked, and the cascades apply to all.
 -- Rerunnable: each constraint is added only if it is not there yet.
@@ -15,8 +17,6 @@ BEGIN
        'FOREIGN KEY (campaign_id) REFERENCES campaigns (id) ON DELETE CASCADE'),
       ('inactivitydecay_leave',  'inactivitydecay_leave_campaign_id_fkey',
        'FOREIGN KEY (campaign_id) REFERENCES campaigns (id) ON DELETE CASCADE'),
-      ('inactivitydecay_ledger', 'inactivitydecay_ledger_player_ucid_fkey',
-       'FOREIGN KEY (player_ucid) REFERENCES players (ucid) ON UPDATE CASCADE ON DELETE CASCADE'),
       ('inactivitydecay_ledger', 'inactivitydecay_ledger_campaign_id_fkey',
        'FOREIGN KEY (campaign_id) REFERENCES campaigns (id) ON DELETE CASCADE')
   ) AS v(tbl, name, def)

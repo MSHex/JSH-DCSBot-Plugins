@@ -141,6 +141,8 @@ def fresh_db():
                        capture_output=True)
     psql((REPO / 'plugins/hardcore/db/tables.sql').read_text())
     psql((REPO / 'plugins/hardcore/db/update_v2.0.sql').read_text())
+    if (REPO / 'plugins/hardcore/db/update_v2.2.sql').exists():
+        psql((REPO / 'plugins/hardcore/db/update_v2.2.sql').read_text())
     psql("""INSERT INTO servers (server_name) VALUES ('Campaign NA'), ('Foothold');
             INSERT INTO campaigns (id, name, start) VALUES (1, 'Dynamic', (NOW() AT TIME ZONE 'utc') - INTERVAL '30 days');
             INSERT INTO campaigns_servers VALUES (1, 'Campaign NA'), (1, 'Foothold');""")
@@ -265,6 +267,31 @@ async def main():
     secs = int(psql("SELECT aircraft_seconds FROM hardcore_sessions WHERE player_ucid='gone';"))
     check(30 * 60 <= secs <= 32 * 60 and balance('gone') == 50,
           f'paid 31 confirmed minutes = 2 blocks (counted {secs // 60} min, paid {balance("gone")})')
+
+    print('\n9. losses are remembered across reconnects for the whole mission')
+    fresh_db()
+    hc, srv = make({'Campaign NA': CFG})
+    s = srv['Campaign NA']
+    psql("INSERT INTO missions (server_name, mission_name, mission_theatre, mission_start) "
+         "VALUES ('Campaign NA', 'm', 'Sinai', (NOW() AT TIME ZONE 'utc') - INTERVAL '3 hours');")
+    pilot('phoenix', 0)
+    await hc.economy.observe(s, 'phoenix', 'phoenix', tele())
+    for i in range(3):
+        await hc.economy.record_incident(s, 'phoenix', tele(kind='death', spawn=f'p{i}'))
+        await hc.economy.observe(s, 'phoenix', 'phoenix', tele())
+    await hc.economy.settle(s, 'phoenix')                     # disconnects after 3 deaths
+    before = balance('phoenix')
+    await hc.economy.observe(s, 'phoenix', 'phoenix', tele())  # reconnects
+    deaths = int(psql("SELECT deaths FROM hardcore_sessions WHERE player_ucid='phoenix' AND NOT settled;"))
+    check(deaths == 3, f'reconnected pilot still has 3 losses (got {deaths})')
+    fly('phoenix', 31)
+    await hc.economy.settle(s, 'phoenix')
+    check(balance('phoenix') - before == 5, f'2 blocks at 90% penalty pay 5 (got {balance("phoenix") - before})')
+    psql("INSERT INTO missions (server_name, mission_name, mission_theatre) VALUES ('Campaign NA', 'm2', 'Sinai');")
+    await hc.economy.observe(s, 'phoenix', 'phoenix', tele())
+    deaths = int(psql("SELECT deaths FROM hardcore_sessions WHERE player_ucid='phoenix' AND NOT settled;"))
+    check(deaths == 0, f'a new mission starts the count at 0 (got {deaths})')
+    await hc.economy.settle(s, 'phoenix')
 
     print('\n8. player commands with the LIVE hardcore.yaml')
     if live:

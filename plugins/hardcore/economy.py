@@ -234,14 +234,32 @@ class EconomyService:
                     """, (player_name, row[0]))
                     return int(row[0])
 
+                # Losses are remembered for the whole mission run, not one
+                # connection: a reconnect starts where the last session left
+                # off. The run starts at the server's latest mission row.
+                cursor = await conn.execute("""
+                    SELECT s.deaths
+                    FROM hardcore_sessions s
+                    WHERE s.server_name = %s AND s.player_ucid = %s AND s.settled
+                      AND s.connected_at >= COALESCE(
+                            (SELECT m.mission_start FROM missions m
+                              WHERE m.server_name = s.server_name
+                              ORDER BY m.id DESC LIMIT 1),
+                            'infinity'::timestamp)
+                    ORDER BY s.id DESC
+                    LIMIT 1
+                """, (server.name, ucid))
+                previous = await cursor.fetchone()
+                inherited = int(previous[0]) if previous else 0
+
                 cursor = await conn.execute("""
                     INSERT INTO hardcore_sessions (
                         server_name, player_ucid, campaign_id, player_name,
-                        hardcore_at_start, last_seen_at
+                        hardcore_at_start, last_seen_at, deaths, inherited_deaths
                     )
-                    VALUES (%s, %s, %s, %s, %s, (NOW() AT TIME ZONE 'utc'))
+                    VALUES (%s, %s, %s, %s, %s, (NOW() AT TIME ZONE 'utc'), %s, %s)
                     RETURNING id
-                """, (server.name, ucid, campaign_id, player_name, hardcore))
+                """, (server.name, ucid, campaign_id, player_name, hardcore, inherited, inherited))
                 return int((await cursor.fetchone())[0])
 
     @staticmethod
@@ -435,7 +453,7 @@ class EconomyService:
         unknown = sum(n for (k,p,c),n in s.events.items() if p is None)
         if unknown:
             embed.add_field(name='Unverified incidents', value=f'{unknown} — logged without automatic penalty', inline=False)
-        embed.add_field(name='Payout', value=f'Counted losses: {s.deaths}\nAircraft deduction: {s.penalty_percent}%\nSupport deduction: 0%\nNet earned: {s.net_half_units / 2:g} cr\nDeposited: {s.paid_credits} cr', inline=False)
+        embed.add_field(name='Payout', value=f'Counted losses this mission: {s.deaths}\nAircraft deduction: {s.penalty_percent}%\nSupport deduction: 0%\nNet earned: {s.net_half_units / 2:g} cr\nDeposited: {s.paid_credits} cr', inline=False)
         embed.add_field(name='Campaign balance', value=f'{s.old_balance:,} → {s.new_balance:,} cr', inline=False)
         embed.set_footer(text=f'Complete {block_minutes}-minute blocks per category; fractional carry: {s.carry_half_units / 2:g} cr')
         try:

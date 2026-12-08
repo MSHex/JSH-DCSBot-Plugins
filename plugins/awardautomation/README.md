@@ -265,6 +265,18 @@ AwardAutomation has its own isolated schema directory and does not load or alter
 Cloud. Check the installed `plugins/cloud/schemas` directory for duplicate or
 stale schema files if that error continues.
 
+## Hardcore on several servers (1.7)
+
+```yaml
+hardcore:
+  servers:
+    - JSH Dedicated Campaign
+    - DCS.dcs_serverrelease
+```
+
+Sessions on every listed server (or instance) count toward the Hardcore
+medals, as one streak, newest session first. A single `server:` still works.
+
 ## Resilience (1.7)
 
 - A `statistics` row with `hop_off` before `hop_on` (left by the bot's own

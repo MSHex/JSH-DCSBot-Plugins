@@ -10,6 +10,10 @@ DEFAULT:
   # always use this server and the campaign_id above.
   hardcore:
     server: your-instance-name
+    # Several Hardcore servers? List them instead; one streak runs across all:
+    # servers:
+    #   - your-instance-name
+    #   - your-other-instance
 
   # Safe default for a live server: pilots who already hold both qualifications
   # are registered as locked without receiving a retroactive medal or payout.

@@ -139,3 +139,15 @@ class PolicyTests(unittest.TestCase):
     def test_entry_leave_prevents_due_removal(self):
         state=fresh(D(2026,1,10),D(2026,1,10),'entry',1)
         self.assertEqual(self.plan(state,D(2026,4,10),group='entry',protected=True).action,'protected')
+
+
+class PrimaryLinkTest(unittest.TestCase):
+    def test_most_recent_verified_wins(self):
+        from datetime import datetime as D
+        from plugins.inactivitydecay.rules import primary_link
+        links = [dict(ucid='a', last_seen=D(2026, 1, 1), manual=True),
+                 dict(ucid='b', last_seen=D(2026, 2, 1), manual=True),
+                 dict(ucid='c', last_seen=D(2026, 3, 1), manual=False),   # unverified: ignored
+                 dict(ucid='d', last_seen=None, manual=True)]             # never seen: ignored
+        self.assertEqual(primary_link(links), ('b', D(2026, 2, 1)))
+        self.assertIsNone(primary_link([dict(ucid='c', last_seen=D(2026, 3, 1), manual=False)]))

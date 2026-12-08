@@ -164,6 +164,21 @@ class AwardAutomation(Plugin):
                 return selector
         return 'DCS.dcs_serverrelease'
 
+    def hardcore_server_selectors(self) -> list[str]:
+        """Every server or instance whose Hardcore sessions count: `hardcore.servers`
+        (a list), else the single `hardcore.server`."""
+        configured = self.get_config().get('hardcore', {}).get('servers') or []
+        selectors = [str(s).strip() for s in configured if str(s).strip()]
+        return selectors or [self.hardcore_server_selector()]
+
+    async def _resolve_hardcore_servers(self, cursor) -> list[str]:
+        names: list[str] = []
+        for selector in self.hardcore_server_selectors():
+            name = await self._resolve_campaign_server(cursor, selector, 'hardcore')
+            if name not in names:
+                names.append(name)
+        return names
+
     def hardcore_rules(self) -> list[tuple[str, dict[str, Any]]]:
         rules = self.get_config().get('rules', {})
         return [
@@ -379,14 +394,11 @@ class AwardAutomation(Plugin):
                         )
 
                 if self.hardcore_rules():
-                    selector = self.hardcore_server_selector()
                     try:
-                        resolved_name = await self._resolve_campaign_server(
-                            cursor, selector, 'hardcore'
-                        )
+                        resolved_names = await self._resolve_hardcore_servers(cursor)
                         self.log.info(
-                            "AwardAutomation Hardcore medals use server '%s' in campaign ID %s.",
-                            resolved_name, self.campaign_id(),
+                            "AwardAutomation Hardcore medals use server(s) %s in campaign ID %s.",
+                            ', '.join(resolved_names), self.campaign_id(),
                         )
                     except RuntimeError as ex:
                         self.log.error("AwardAutomation Hardcore configuration: %s", ex)
@@ -453,16 +465,14 @@ class AwardAutomation(Plugin):
             try:
                 async with self.apool.connection() as conn:
                     async with conn.cursor(row_factory=dict_row) as cursor:
-                        server_name = await self._resolve_campaign_server(
-                            cursor, self.hardcore_server_selector(), 'hardcore'
-                        )
+                        server_names = await self._resolve_hardcore_servers(cursor)
                         await cursor.execute("""
                             SELECT DISTINCT player_ucid
                             FROM hardcore_sessions
                             WHERE settled = TRUE
                               AND campaign_id = %s
-                              AND server_name = %s
-                        """, (self.campaign_id(), server_name))
+                              AND server_name = ANY(%s::TEXT[])
+                        """, (self.campaign_id(), server_names))
                         ucids.update(row['player_ucid'] for row in await cursor.fetchall())
                 self._hardcore_error_logged = False
             except Exception:
@@ -1175,17 +1185,18 @@ class AwardAutomation(Plugin):
         cursor,
         ucid: str,
         campaign_id: int,
-        server_name: str,
+        server_names: list[str],
     ) -> int:
+        # One streak across all Hardcore servers, newest session first.
         await cursor.execute("""
             SELECT hardcore_at_start, hardcore_revoked, gross_half_units
             FROM hardcore_sessions
             WHERE player_ucid = %s
               AND settled = TRUE
               AND campaign_id = %s
-              AND server_name = %s
+              AND server_name = ANY(%s::TEXT[])
             ORDER BY COALESCE(settled_at, connected_at) DESC, id DESC
-        """, (ucid, campaign_id, server_name))
+        """, (ucid, campaign_id, server_names))
         return hardcore_session_streak(await cursor.fetchall())
 
     async def process_hardcore_milestones(self, ucid: str) -> list[ProcessResult]:
@@ -1212,11 +1223,10 @@ class AwardAutomation(Plugin):
                         rule_key=rule_key,
                     ) for rule_key, _ in self.hardcore_rules()]
 
-                server_name = await self._resolve_campaign_server(
-                    cursor, self.hardcore_server_selector(), 'hardcore'
-                )
+                server_names = await self._resolve_hardcore_servers(cursor)
+                server_name = ', '.join(server_names)
                 streak = await self._hardcore_streak(
-                    cursor, ucid, campaign['id'], server_name
+                    cursor, ucid, campaign['id'], server_names
                 )
 
                 for rule_key, rule in self.hardcore_rules():
@@ -1496,13 +1506,11 @@ class AwardAutomation(Plugin):
                             raise RuntimeError(
                                 f"Campaign ID {self.campaign_id()} is not active."
                             )
-                        server_name = await self._resolve_campaign_server(
-                            cursor, self.hardcore_server_selector(), 'hardcore'
-                        )
+                        server_names = await self._resolve_hardcore_servers(cursor)
                         data['hardcore_streak'] = await self._hardcore_streak(
-                            cursor, ucid, campaign['id'], server_name
+                            cursor, ucid, campaign['id'], server_names
                         )
-                        data['hardcore_server'] = server_name
+                        data['hardcore_server'] = ', '.join(server_names)
             except Exception as ex:
                 data['hardcore_error'] = str(ex)
         return data
@@ -1619,7 +1627,7 @@ class AwardAutomation(Plugin):
         if row['hardcore_streak'] is not None:
             hardcore_lines = [
                 _("Server: **{}**").format(
-                    row.get('hardcore_server', self.hardcore_server_selector())
+                    row.get('hardcore_server', ', '.join(self.hardcore_server_selectors()))
                 ),
                 _("Current qualifying streak: **{} sessions**").format(
                     row['hardcore_streak']

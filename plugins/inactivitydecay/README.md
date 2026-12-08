@@ -242,7 +242,10 @@ uncommitted credit assessment, the transaction is rolled back.
   across all managed servers. It queries every eligible member directly rather
   than invoking the report command or inheriting its display limit. Immediate
   connection events and currently connected players also prevent inactivity.
-- Requires exactly one verified 32-character UCID link with a last-seen date.
+- Uses the member's verified 32-character UCID links with a last-seen date.
+  With several, the most recently seen UCID is the one whose credits are
+  deducted, and flying on any of them counts as activity. Unverified links
+  are ignored.
   Ambiguous/unverified links are skipped for all groups; it does not guess
   identities or measure DCS inactivity from Discord activity. Ranked credit
   policies also require an existing wallet and active campaign 1. E-1/unranked

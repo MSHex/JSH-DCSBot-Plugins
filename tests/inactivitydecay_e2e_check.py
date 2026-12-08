@@ -259,13 +259,16 @@ async def run(upgrade):
     enl = pilot(g, 102, [PILOT, E5])                       # enlisted: 1 month grace
     rookie = pilot(g, 103, [PILOT, E1])                    # E-1: removal after 1 month
     ex = pilot(g, 104, [PILOT, O3, EXEMPT])                # exempt role
-    twin = pilot(g, 105, [PILOT, E5], ucids=2)             # two UCIDs: never guessed
+    twin = pilot(g, 105, [PILOT, E5], ucids=2)             # two UCIDs: the newest one is used
+    newer = f'{105:0>31}1'
+    psql(f"UPDATE players SET last_seen = '2026-01-12 12:00' WHERE ucid = '{newer}';"
+         f"INSERT INTO credits VALUES (1, '{newer}', 2000);")
     back = pilot(g, 106, [PILOT, E5])                      # will come back
 
     r = {x['user']: x['action'] for x in await p.scan(apply=True)}
     check(r.get(101) == 'waiting' and r.get(102) == 'waiting', f'first scan only enrols ({r.get(101)}, {r.get(102)})')
     check(r.get(104) == 'protected', f'exempt role is protected ({r.get(104)})')
-    check(str(r.get(105, '')).startswith('skip'), f'two UCIDs are skipped ({r.get(105)})')
+    check(r.get(105) == 'waiting', f'two UCIDs: enrolled, not skipped ({r.get(105)})')
 
     # Leave via the same code path /inactivity leave uses for its audit row.
     async with POOL.connection() as conn:
@@ -290,6 +293,9 @@ async def run(upgrade):
     check(r.get(103) == 'remove_entry' and E1 not in roles(rookie) and PILOT not in roles(rookie),
           f'E-1: ranks then Pilot removed after a month ({r.get(103)}, roles {roles(rookie)})')
     check(points(103) == 1000, 'E-1 removal leaves credits alone')
+    twin_points = int(psql(f"SELECT points FROM credits WHERE player_ucid = '{105:0>31}1';"))
+    check(points(105) == 1000 and twin_points == 1800,
+          f'two UCIDs: the most recently seen one is charged ({points(105)} / {twin_points})')
 
     psql(f"UPDATE players SET last_seen = {lit(CLOCK['now'] + dt.timedelta(days=20))} WHERE discord_id = 106;")
     r = {x['user']: x['action'] for x in await month(p, 1)}           # Mar 15

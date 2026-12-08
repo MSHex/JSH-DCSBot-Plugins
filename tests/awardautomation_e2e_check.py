@@ -360,6 +360,26 @@ async def main():
     await p5.scan()
     check(awards('trucker') == ['14'], f"...and the next 150 cargo hours pay one Airman's Medal (got {awards('trucker')})")
 
+    # 6. Hardcore streak medals across two servers.
+    def s6():
+        instances_ok()
+        psql("INSERT INTO instances (node, instance, port, server_name) VALUES ('NASA-SERVER', 'Foothold Alpha', 7777, 'Foothold');")
+        pilot('hc')
+        for i in range(10):                      # alternate servers, newest last
+            server = 'Campaign NA' if i % 2 else 'Foothold'
+            psql(f"""INSERT INTO hardcore_sessions (server_name, player_ucid, campaign_id, hardcore_at_start,
+                     settled, gross_half_units, settled_at)
+                     VALUES ('{server}', 'hc', 1, TRUE, TRUE, 50, (NOW() AT TIME ZONE 'utc') - INTERVAL '{10 - i} hours');""")
+
+    def e6(p, r):
+        check('28' in awards('hc'), f"10 Hardcore sessions over two servers earn the Air Achievement Medal (got {awards('hc')})")
+    two = config(); two['hardcore'] = {'servers': ['JSH Dedicated Campaign', 'Foothold Alpha']}
+    await scenario('6. hardcore.servers: one streak across two servers', s6, two, e6, hardcore=True)
+
+    def e6b(p, r):
+        check('28' not in awards('hc'), f"with one server only 5 sessions count, no medal (got {awards('hc')})")
+    await scenario('6b. hardcore.server: a single server still counts only its own sessions', s6, config(), e6b, hardcore=True)
+
     print()
     print(f'{len(fails)} failure(s)' if fails else 'all AwardAutomation end-to-end checks passed')
     psql(f'DROP DATABASE IF EXISTS {DB};', DSN)

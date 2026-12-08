@@ -32,12 +32,22 @@ schema;hardcore_settings:
     server:
       type: str
       nullable: false
-      required: true
       range:
         min: 1
-      desc: Server whose Hardcore enrolment the medal is read from. This is the one that wins over a per-rule
-        `server`.
+      desc: Server (or instance) whose Hardcore sessions count toward the medals. Use `servers` for more
+        than one. This wins over a per-rule `server`.
       example: your-instance-name
+    servers:
+      type: seq
+      nullable: false
+      desc: Several servers (or instances) whose Hardcore sessions all count. The streak runs across them, newest
+        session first. Overrides `server`.
+      example: '[your-instance-name, your-other-instance]'
+      sequence:
+      - type: str
+        nullable: false
+        desc: One server or instance name.
+        example: your-instance-name
   desc: Where the Hardcore medal reads enrolment from.
 schema;combat_readiness_rule:
   type: map

@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from core import Group, Plugin, PluginRequiredError, utils
 from .listener import InactivityDecayListener
 from .notifications import NotificationMixin, WARNINGS, STAFF_NOTICES, STAFF_AUDITS
-from .rules import State, evaluate, months_after, record_deduction, reduced_balance
+from .rules import State, evaluate, months_after, primary_link, record_deduction, reduced_balance
 
 if TYPE_CHECKING:
     from services.bot import DCSServerBot  # annotations only: the tests load this module without the bot
@@ -218,16 +218,18 @@ class InactivityDecay(NotificationMixin, Plugin[InactivityDecayListener]):
                     if state and state.pending:
                         return dict(user=member.id, action='finish_removal',
                                     ucid=saved['player_ucid'], state=state)
-                    # Discard link tokens and unverified links; never pick arbitrarily among UCIDs.
+                    # Discard link tokens and unverified links. With several verified
+                    # UCIDs, the most recently seen one is the pilot's account.
                     await cur.execute('''SELECT ucid, last_seen, manual FROM players
                         WHERE discord_id=%s AND length(ucid)=32 ORDER BY ucid FOR UPDATE''', (member.id,))
                     links = await cur.fetchall()
-                    if len(links) != 1 or not links[0]['manual'] or links[0]['last_seen'] is None:
-                        return dict(user=member.id, action='skip: requires exactly one verified UCID with last_seen')
-                    ucid = links[0]['ucid']
-                    if saved and saved['player_ucid'] != ucid:
-                        return dict(user=member.id, action='skip: UCID changed; use reinstate to re-enrol')
-                    last_seen = self.active_time(ucid, links[0]['last_seen'])
+                    link = primary_link(links)
+                    if not link:
+                        return dict(user=member.id, action='skip: no verified UCID with last_seen')
+                    ucid = link[0]
+                    # Flying on any linked account is activity.
+                    last_seen = max(self.active_time(row['ucid'], row['last_seen'])
+                                    for row in links if row['manual'] and row['last_seen'] is not None)
                     group = self.category(member)
                     if not state and not group:
                         return dict(user=member.id, action='skip: ambiguous enlisted/officer ranks')

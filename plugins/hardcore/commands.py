@@ -39,9 +39,10 @@ class Hardcore(Plugin[HardcoreEventListener]):
     @app_commands.guild_only()
     @utils.app_has_role("DCS")
     async def status(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         ucid = await self.bot.get_ucid_by_member(interaction.user)
         if not ucid:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "❌ Your Discord account is not linked to a DCS UCID.",
                 ephemeral=True
             )
@@ -49,7 +50,7 @@ class Hardcore(Plugin[HardcoreEventListener]):
 
         server = await self.resolve_economy_server()
         if not server:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "❌ Hardcore Economy must have exactly one server with `enabled: true`.",
                 ephemeral=True
             )
@@ -80,15 +81,16 @@ class Hardcore(Plugin[HardcoreEventListener]):
                     inline=False
                 )
 
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
     @hardcore.command(description="Pay the configured buy-in and activate Hardcore Mode.")
     @app_commands.guild_only()
     @utils.app_has_role("DCS")
     async def join(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         ucid = await self.bot.get_ucid_by_member(interaction.user)
         if not ucid:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "❌ Your Discord account is not linked to a DCS UCID.",
                 ephemeral=True
             )
@@ -96,7 +98,7 @@ class Hardcore(Plugin[HardcoreEventListener]):
 
         server = await self.resolve_economy_server()
         if not server:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "❌ Hardcore Economy must have exactly one server with `enabled: true`.",
                 ephemeral=True
             )
@@ -104,27 +106,28 @@ class Hardcore(Plugin[HardcoreEventListener]):
 
         ok, message, balance = await self.economy.enroll(server, ucid)
         if ok:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"🔥 **{message}**\nNew balance: **{balance:,} cr**",
                 ephemeral=True
             )
         else:
-            await interaction.response.send_message(f"❌ {message}", ephemeral=True)
+            await interaction.followup.send(f"❌ {message}", ephemeral=True)
 
     @hardcore.command(description="Leave Hardcore Mode. Buy-in fees are non-refundable.")
     @app_commands.guild_only()
     @utils.app_has_role("DCS")
     async def leave(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         ucid = await self.bot.get_ucid_by_member(interaction.user)
         if not ucid:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "❌ Your Discord account is not linked to a DCS UCID.",
                 ephemeral=True
             )
             return
 
         ok, message = await self.economy.leave(ucid)
-        await interaction.response.send_message(
+        await interaction.followup.send(
             ("🛡️ " if ok else "❌ ") + message,
             ephemeral=True
         )
@@ -133,9 +136,10 @@ class Hardcore(Plugin[HardcoreEventListener]):
     @app_commands.guild_only()
     @utils.app_has_role("DCS Admin")
     async def admin_check(self, interaction: discord.Interaction, member: discord.Member):
+        await interaction.response.defer(ephemeral=True)
         ucid = await self.bot.get_ucid_by_member(member)
         if not ucid:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"❌ {member.display_name} is not linked to a DCS UCID.",
                 ephemeral=True
             )
@@ -143,7 +147,7 @@ class Hardcore(Plugin[HardcoreEventListener]):
 
         server = await self.resolve_economy_server()
         if not server:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "❌ Hardcore Economy must have exactly one server with `enabled: true`.",
                 ephemeral=True
             )
@@ -177,7 +181,7 @@ class Hardcore(Plugin[HardcoreEventListener]):
         else:
             embed.add_field(name="Open Session", value="None", inline=False)
 
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
     @hardcore.command(description="[ADMIN] Force a member into or out of Hardcore Mode.")
     @app_commands.guild_only()
@@ -188,16 +192,17 @@ class Hardcore(Plugin[HardcoreEventListener]):
         member: discord.Member,
         active: bool
     ):
+        await interaction.response.defer(ephemeral=True)
         ucid = await self.bot.get_ucid_by_member(member)
         if not ucid:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"❌ {member.display_name} is not linked to a DCS UCID.",
                 ephemeral=True
             )
             return
 
         if await self.economy.has_open_session(ucid):
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "❌ Refusing to change mode while that player has an open economy session.",
                 ephemeral=True
             )
@@ -206,7 +211,7 @@ class Hardcore(Plugin[HardcoreEventListener]):
         await self.economy.set_hardcore(
             ucid, active, f"ADMIN:{interaction.user.id}"
         )
-        await interaction.response.send_message(
+        await interaction.followup.send(
             f"🛠️ {member.display_name} is now "
             f"{'🔥 HARDCORE' if active else '🛡️ NORMAL'}.",
             ephemeral=True

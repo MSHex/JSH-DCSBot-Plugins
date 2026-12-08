@@ -46,7 +46,7 @@ class RankStatus(Plugin):
                         JOIN campaigns_servers cs
                           ON cs.campaign_id = c.id AND cs.server_name = m.server_name
                         WHERE s.player_ucid = %s
-                          AND tsrange(s.hop_on, s.hop_off) && tsrange(c.start, c.stop)
+                          AND tsrange(s.hop_on, CASE WHEN s.hop_off < s.hop_on THEN s.hop_on ELSE s.hop_off END) && tsrange(c.start, c.stop)
                     ) stats ON TRUE
                     WHERE (now() AT TIME ZONE 'utc')
                           BETWEEN c.start AND COALESCE(c.stop, now() AT TIME ZONE 'utc')
@@ -80,7 +80,7 @@ class RankStatus(Plugin):
                         JOIN campaigns_servers cs
                           ON cs.campaign_id = c.id AND cs.server_name = m.server_name
                         WHERE s.player_ucid = %s
-                          AND tsrange(s.hop_on, s.hop_off) && tsrange(c.start, c.stop)
+                          AND tsrange(s.hop_on, CASE WHEN s.hop_off < s.hop_on THEN s.hop_on ELSE s.hop_off END) && tsrange(c.start, c.stop)
                     )
                     SELECT COALESCE(SUM(kills), 0)::INTEGER AS kills,
                            COALESCE(SUM(
@@ -103,7 +103,7 @@ class RankStatus(Plugin):
                           ON cs.campaign_id = c.id AND cs.server_name = m.server_name
                         WHERE s.player_ucid = %s
                           AND s.hop_off IS NOT NULL
-                          AND tsrange(s.hop_on, s.hop_off) && tsrange(c.start, c.stop)
+                          AND tsrange(s.hop_on, CASE WHEN s.hop_off < s.hop_on THEN s.hop_on ELSE s.hop_off END) && tsrange(c.start, c.stop)
                     )
                     SELECT slot,
                            ROUND(SUM(EXTRACT(EPOCH FROM (hop_off - hop_on))))::BIGINT AS playtime

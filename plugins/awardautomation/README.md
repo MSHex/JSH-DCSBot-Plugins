@@ -265,6 +265,22 @@ AwardAutomation has its own isolated schema directory and does not load or alter
 Cloud. Check the installed `plugins/cloud/schemas` directory for duplicate or
 stale schema files if that error continues.
 
+## Resilience (1.7)
+
+- A `statistics` row with `hop_off` before `hop_on` (left by the bot's own
+  `close_all_statistics`) no longer stops the scan; it counts as zero time.
+  Before, one such row anywhere in the campaign made **every** scan fail and
+  stopped the reconcile loop until the bot restarted.
+- A server-scoped rule whose `server` cannot be used -- unknown, an instance
+  name that matches two servers (as after a node move), or a server outside
+  the campaign -- now skips only that rule, with the reason in the log.
+  Before, it aborted and rolled back every other statistical rule for every
+  pilot, on every scan.
+- The reconcile loop survives any scan error and retries next interval.
+
+`tests/awardautomation_e2e_check.py` runs the real plugin against
+PostgreSQL with DCSServerBot's schema and covers all of the above.
+
 ## Discord Commands
 
 | Command                 | Parameter | Channel | Role      | Description                                                                                              |

@@ -60,7 +60,8 @@ for name in PLUGINS:
     check(setup.args.args and ast.unparse(setup.args.args[0].annotation or ast.Name('x')) == 'DCSServerBot',
           f'{name}: setup(bot) is not annotated DCSServerBot')
 
-    # Sample config: no live Discord IDs, no real instance names, one file.
+    # Sample config: no UCIDs or Discord user IDs, no real instance names, one
+    # file. Role IDs are allowed, so only keys that name a user are checked.
     cfg_dir = plugin / 'config'
     if cfg_dir.exists():
         files = sorted(p.name for p in cfg_dir.iterdir())
@@ -70,7 +71,9 @@ for name in PLUGINS:
             for line in text.splitlines():
                 if line.lstrip().startswith('#'):
                     continue
-                check(not re.search(r'\b\d{17,20}\b', line), f'{name}: live Discord ID in {f.name}: {line.strip()}')
+                check(not re.search(r'\b[0-9a-f]{32}\b', line), f'{name}: UCID in {f.name}: {line.strip()}')
+                check(not re.search(r'(user|member|discord_id|owner|admin)\w*\s*:.*\b\d{17,20}\b', line, re.I),
+                      f'{name}: Discord user ID in {f.name}: {line.strip()}')
             check('dcs_serverrelease' not in text and 'JSH ' not in text,
                   f'{name}: real instance/server name in {f.name}')
 

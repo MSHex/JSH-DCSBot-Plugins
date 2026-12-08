@@ -1,0 +1,369 @@
+"""
+AwardAutomation end to end: the real plugin code (commands.py + rules.py)
+against a real PostgreSQL holding DCSServerBot's own schema.
+
+    python3 -B tests/awardautomation_e2e_check.py <DCSServerBot checkout> [DSN]
+
+No discord.py, psycopg or bot runtime is needed: those boundaries are stubbed,
+and SQL goes to PostgreSQL through psql, one statement at a time. Every
+scenario builds its own database from the bot's tables.sql files, so it tests
+the SQL the bot will actually run, not a mock of it.
+"""
+import asyncio
+import datetime as dt
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import types
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+BOT = pathlib.Path(sys.argv[1])
+DSN = sys.argv[2] if len(sys.argv) > 2 else 'host=/var/tmp/pgtest dbname=postgres user=postgres'
+DB = 'aa_e2e'
+PSQL = '/usr/lib/postgresql/16/bin/psql'
+DBDSN = re.sub(r'dbname=\S+', f'dbname={DB}', DSN)
+
+
+def psql(sql, dsn=None):
+    r = subprocess.run([PSQL, dsn or DBDSN, '-X', '-q', '-tA', '-v', 'ON_ERROR_STOP=1'],
+                       input=sql, capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip())
+    return r.stdout
+
+
+def lit(v):
+    if v is None:
+        return 'NULL'
+    if isinstance(v, bool):
+        return 'TRUE' if v else 'FALSE'
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, (list, tuple)):
+        return 'ARRAY[' + ','.join(lit(x) for x in v) + ']::text[]' if v else "'{}'::text[]"
+    return "'" + str(v).replace("'", "''") + "'"
+
+
+# ------------------------------------------------------------------ stubs
+class _Cursor:
+    def __init__(self, dicts):
+        self.dicts, self.rows = dicts, []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def execute(self, query, params=()):
+        it = iter(params)
+        q = re.sub(r'%s', lambda m: lit(next(it)), query).strip().rstrip(';')
+        q = q.replace('%%', '%')
+        returns = re.match(r'(?is)^\s*(SELECT|WITH)\b', q) or re.search(r'(?is)\bRETURNING\b', q)
+        if returns:
+            out = psql(f"WITH q AS ({q}) SELECT COALESCE(json_agg(q), '[]') FROM q;")
+            rows = json.loads(out)
+            self.rows = rows if self.dicts else [tuple(r.values()) for r in rows]
+        else:
+            psql(q + ';')
+            self.rows = []
+
+    async def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    async def fetchall(self):
+        return list(self.rows)
+
+
+class _Conn:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    def cursor(self, row_factory=None):
+        return _Cursor(row_factory is not None)
+
+
+class _Pool:
+    def connection(self):
+        return _Conn()
+
+
+def install_stubs():
+    def anything(*a, **k):
+        if len(a) == 1 and callable(a[0]) and not k:
+            return a[0]
+        return lambda f: f
+
+    class Group:
+        def __init__(self, *a, **k):
+            pass
+
+        def command(self, *a, **k):
+            return lambda f: f
+
+    class Plugin:
+        def __init__(self, bot, eventlistener=None):
+            self.bot = bot
+
+    core = types.ModuleType('core')
+    core.Group, core.Plugin = Group, Plugin
+    core.PluginRequiredError = RuntimeError
+    core.get_translation = lambda name: (lambda s: s)
+    core.utils = types.SimpleNamespace(app_has_role=anything, safe_start=lambda *a: None,
+                                       safe_cancel=anything, get_ephemeral=lambda i: True)
+
+    class _Loop:
+        def __init__(self, f):
+            self.f = f
+
+        def before_loop(self, f):
+            return f
+
+        def change_interval(self, **k):
+            pass
+
+    discord = types.ModuleType('discord')
+    class Embed:
+        def __init__(self, *a, **k):
+            pass
+
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+    discord.Interaction = discord.Member = object
+    discord.Embed = Embed
+    discord.Forbidden = discord.HTTPException = Exception
+    discord.Color = types.SimpleNamespace(blue=lambda: 0, gold=lambda: 0, green=lambda: 0,
+                                          red=lambda: 0, orange=lambda: 0)
+    discord.app_commands = types.SimpleNamespace(guild_only=anything, describe=anything,
+                                                 autocomplete=anything, rename=anything)
+    ext = types.ModuleType('discord.ext')
+    ext.tasks = types.SimpleNamespace(loop=lambda **k: (lambda f: _Loop(f)))
+    discord.ext = ext
+    psycopg = types.ModuleType('psycopg')
+    rows = types.ModuleType('psycopg.rows')
+    rows.dict_row = object()
+    psycopg.rows = rows
+    services = types.ModuleType('services')
+    bot = types.ModuleType('services.bot')
+    bot.DCSServerBot = object
+    sys.modules.update({'core': core, 'discord': discord, 'discord.app_commands': discord.app_commands,
+                        'discord.ext': ext, 'discord.ext.tasks': ext.tasks, 'psycopg': psycopg,
+                        'psycopg.rows': rows, 'services': services, 'services.bot': bot})
+    pkg = types.ModuleType('plugins')
+    pkg.__path__ = [str(REPO / 'plugins')]
+    sys.modules['plugins'] = pkg
+
+
+install_stubs()
+import importlib  # noqa: E402
+aa = importlib.import_module('plugins.awardautomation.commands')
+
+
+class Log:
+    def __init__(self):
+        self.lines = []
+
+    def _add(self, level, msg, *a, **k):
+        self.lines.append((level, msg % a if a else msg))
+
+    def info(self, m, *a, **k): self._add('info', m, *a)
+    def warning(self, m, *a, **k): self._add('warning', m, *a)
+    def error(self, m, *a, **k): self._add('error', m, *a)
+    def debug(self, m, *a, **k): pass
+
+    def exception(self, m, *a, **k):
+        self._add('exception', (m % a if a else m) + ' :: ' + repr(sys.exc_info()[1]))
+
+
+def make_plugin(config, hardcore_loaded=False):
+    p = aa.AwardAutomation.__new__(aa.AwardAutomation)
+    async def none(*a, **k):
+        return None
+    p.bot = types.SimpleNamespace(cogs={'Hardcore': object()} if hardcore_loaded else {}, servers={},
+                                  get_member_by_ucid=none, audit=none, get_channel=lambda i: None)
+    p.apool = _Pool()
+    p.log = Log()
+    p._scan_lock = asyncio.Lock()
+    p._hardcore_error_logged = False
+    p.get_config = lambda server=None, plugin_name=None: ({} if plugin_name else config)
+    return p
+
+
+# ------------------------------------------------------------------ fixture
+def fresh_db():
+    psql(f'DROP DATABASE IF EXISTS {DB};', DSN)
+    psql(f'CREATE DATABASE {DB};', DSN)
+    psql('CREATE EXTENSION IF NOT EXISTS btree_gist;')
+    for f in ['sql/tables.sql', 'plugins/mission/db/tables.sql', 'plugins/gamemaster/db/tables.sql',
+              'plugins/userstats/db/tables.sql', 'plugins/creditsystem/db/tables.sql',
+              'plugins/logbook/db/tables.sql']:
+        subprocess.run([PSQL, DBDSN, '-X', '-q', '-f', str(BOT / f)], capture_output=True)
+    psql((REPO / 'plugins/hardcore/db/tables.sql').read_text())
+    psql((REPO / 'plugins/awardautomation/db/tables.sql').read_text())
+    psql("""
+    INSERT INTO servers (server_name) VALUES ('Campaign NA'), ('Campaign Old'), ('Foothold');
+    INSERT INTO campaigns (id, name, start) VALUES (1, 'Dynamic', (NOW() AT TIME ZONE 'utc') - INTERVAL '400 days');
+    INSERT INTO campaigns_servers VALUES (1, 'Campaign NA'), (1, 'Foothold');
+    INSERT INTO logbook_awards (id, name) VALUES (12, 'Air Force Cross'), (14, 'Airman''s Medal'),
+      (17, 'Aerial Achievement Medal'), (18, 'Combat Action Medal'), (24, 'Air Commendation Medal'),
+      (26, 'Combat Readiness Medal'), (28, 'Air Achievement Medal');
+    INSERT INTO logbook_qualifications (id, name) VALUES (15, 'AAR'), (16, 'IFR');
+    """)
+
+
+def pilot(ucid, name=None):
+    psql(f"INSERT INTO players (ucid, name) VALUES ({lit(ucid)}, {lit(name or ucid)}) ON CONFLICT DO NOTHING;")
+
+
+_mid = {}
+
+
+def flight(ucid, server, hours, slot='F-14B', kills=0, deaths=0, air_kills=0, days_ago=None,
+           hop_off_before_on=False):
+    if server not in _mid:
+        _mid[server] = int(psql(f"""INSERT INTO missions (server_name, mission_name, mission_theatre, mission_start)
+            VALUES ({lit(server)}, 'm', 'Caucasus', (NOW() AT TIME ZONE 'utc') - INTERVAL '300 days') RETURNING id;""").strip())
+    if days_ago is None:                       # end the session well before now
+        days_ago = int(hours // 24) + 2 + len(_mid) * 60
+    on = f"(NOW() AT TIME ZONE 'utc') - INTERVAL '{days_ago} days'"
+    off = f"{on} - INTERVAL '1 hour'" if hop_off_before_on else f"{on} + INTERVAL '{hours * 3600} seconds'"
+    psql(f"""INSERT INTO statistics (mission_id, player_ucid, slot, side, hop_on, hop_off, kills,
+            kills_planes, deaths_planes)
+            VALUES ({_mid[server]}, {lit(ucid)}, {lit(slot)}, 2, {on}, {off}, {kills}, {air_kills}, {deaths});""")
+
+
+def awards(ucid):
+    return psql(f"SELECT award_id FROM logbook_pilot_awards WHERE player_ucid={lit(ucid)} ORDER BY award_id;").split()
+
+
+def credits(ucid):
+    return int(psql(f"SELECT COALESCE((SELECT points FROM credits WHERE campaign_id=1 AND player_ucid={lit(ucid)}),0);"))
+
+
+# ------------------------------------------------------------------ scenarios
+LIVE = None
+fails = []
+
+
+def check(cond, msg):
+    print(('  ok   ' if cond else '  FAIL ') + msg)
+    if not cond:
+        fails.append(msg)
+
+
+def config(**over):
+    c = json.loads(json.dumps(LIVE))
+    for k, v in over.items():
+        c[k] = v
+    return c
+
+
+async def scenario(title, setup, cfg, expect, hardcore=False):
+    print(f'\n{title}')
+    _mid.clear()
+    fresh_db()
+    setup()
+    p = make_plugin(cfg, hardcore)
+    await p._validate_configuration()
+    try:
+        results = await p.scan()
+    except Exception as ex:                    # in the bot this kills the reconcile loop
+        results = []
+        check(False, f'scan() raised: {str(ex).splitlines()[0][:120]}')
+    for line in p.log.lines:
+        if line[0] in ('error', 'exception'):
+            print('       log:', line[1][:160])
+    expect(p, results)
+    return p, results
+
+
+async def main():
+    global LIVE
+    import yaml  # noqa: F401  (only to fail early with a clear message)
+    LIVE = yaml.safe_load(open(sys.argv[3] if len(sys.argv) > 3 else
+                               REPO / 'plugins/awardautomation/config/awardautomation.yaml'))['DEFAULT']
+    LIVE['bootstrap_existing'] = True
+    LIVE['hardcore'] = {'server': 'JSH Dedicated Campaign'}
+    LIVE['rules']['aerial_achievement']['server'] = 'JSH Dedicated Campaign'
+
+    def instances_ok():
+        psql("INSERT INTO instances (node, instance, port, server_name) VALUES ('GoyaGang', 'JSH Dedicated Campaign', 6666, 'Campaign NA');")
+
+    # 1. The rules work at all, on a clean database.
+    def s1():
+        instances_ok()
+        for u in ('ace', 'mover', 'trucker'):
+            pilot(u)
+        flight('ace', 'Campaign NA', 600, kills=600, deaths=5, air_kills=60)   # 120 K/D, 600 h, 60 air kills
+        flight('ace', 'Foothold', 500)                            # +500 h campaign
+        flight('trucker', 'Campaign NA', 320, slot='CH-47Fbl1')                # 2 x 150 cargo hours
+        psql("INSERT INTO logbook_pilot_qualifications (player_ucid, qualification_id) VALUES ('mover',15),('mover',16);")
+
+    def e1(p, r):
+        check(awards('ace') == ['12', '17', '18', '18'], f"ace: AFC, Aerial Achievement, 2x Combat Action (got {awards('ace')})")
+        check(credits('ace') == 4500 + 1500 + 750 * 2, f"ace credits {credits('ace')}")
+        check(awards('trucker') == ['14', '14'], f"trucker: 2x Airman's Medal (got {awards('trucker')})")
+        check(awards('mover') == ['26'], f"mover: Combat Readiness (got {awards('mover')})")
+    p, _ = await scenario('1. clean database: every statistical rule and Combat Readiness pay', s1, config(), e1)
+
+    # 1b. A second scan pays nothing twice.
+    before = (awards('ace'), awards('trucker'), credits('ace'))
+    await p.scan()
+    check((awards('ace'), awards('trucker'), credits('ace')) == before, 'second scan pays nothing again')
+
+    # 2. One session with hop_off < hop_on (the bot's close_all_statistics bug).
+    def s2():
+        s1()
+        pilot('glitch')
+        flight('glitch', 'Campaign NA', 1, hop_off_before_on=True)
+
+    def e2(p, r):
+        check(awards('ace') and awards('mover'), f"one bad statistics row does not stop everyone's awards "
+                                                 f"(ace {awards('ace')}, mover {awards('mover')})")
+    await scenario('2. one inverted session anywhere in the campaign', s2, config(), e2)
+
+    # 3. The instance name maps to two servers (the campaign moved node).
+    def s3():
+        s1()
+        psql("INSERT INTO instances (node, instance, port, server_name) VALUES ('NASA-SERVER', 'JSH Dedicated Campaign', 6666, 'Campaign Old');")
+
+    def e3(p, r):
+        check({'12', '18'} <= set(awards('ace')) and '14' in awards('trucker'),
+              f"a bad aerial_achievement server does not cancel the other statistical rules "
+              f"(ace {awards('ace')}, trucker {awards('trucker')})")
+    await scenario('3. aerial_achievement/hardcore selector matches two servers after the node move', s3, config(), e3)
+
+    # 4. The server the selector names is not in the campaign.
+    def s4():
+        s1()
+        psql("DELETE FROM instances; INSERT INTO instances (node, instance, port, server_name) "
+             "VALUES ('NASA-SERVER', 'JSH Dedicated Campaign', 6666, 'Campaign Old');")
+
+    def e4(p, r):
+        check({'12', '18'} <= set(awards('ace')) and '14' in awards('trucker'),
+              f"a server outside the campaign does not cancel the other rules "
+              f"(ace {awards('ace')}, trucker {awards('trucker')})")
+    await scenario('4. selector resolves to a server that is not in the campaign', s4, config(), e4)
+
+    # 5. bootstrap_existing false: existing holders are locked, not paid; new progress pays.
+    def e5(p, r):
+        check(awards('ace') == [] and awards('mover') == [], 'bootstrap false: nothing retroactive')
+    p5, _ = await scenario('5. bootstrap_existing: false locks existing progress', s1,
+                           config(bootstrap_existing=False), e5)
+    flight('trucker', 'Campaign NA', 160, slot='CH-47Fbl1', days_ago=400)
+    await p5.scan()
+    check(awards('trucker') == ['14'], f"...and the next 150 cargo hours pay one Airman's Medal (got {awards('trucker')})")
+
+    print()
+    print(f'{len(fails)} failure(s)' if fails else 'all AwardAutomation end-to-end checks passed')
+    psql(f'DROP DATABASE IF EXISTS {DB};', DSN)
+    sys.exit(1 if fails else 0)
+
+
+asyncio.run(main())

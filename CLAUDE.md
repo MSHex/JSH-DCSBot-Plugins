@@ -12,9 +12,9 @@ DCSServerBot's documentation.
   commits as `MSHex <mshex@users.noreply.github.com>`. Other contributors
   (Joker) commit under their own GitHub `…@users.noreply.github.com` address.
   Never a real name or personal email, in any public repo.
-- **Never commit live config.** Real UCIDs, Discord role names, channel IDs
-  and tokens stay out. Sample configs use placeholder instance names
-  (`your-instance-name`) and empty UCID lists.
+- **Never commit live config.** Real UCIDs, Discord **user** IDs and tokens
+  stay out. Discord role IDs and role names are fine. Sample configs use
+  placeholder instance names (`your-instance-name`) and empty UCID lists.
 - **Foothold is GPL-3.0-only.** Do not copy its code into this MIT repo. Read
   it to understand behaviour; reimplement rather than lift.
 - **DCSBattleground has no licence file.** Do not redistribute a patched

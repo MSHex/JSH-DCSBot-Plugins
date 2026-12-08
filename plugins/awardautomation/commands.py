@@ -164,6 +164,21 @@ class AwardAutomation(Plugin):
                 return selector
         return 'DCS.dcs_serverrelease'
 
+    def hardcore_server_selectors(self) -> list[str]:
+        """Every server or instance whose Hardcore sessions count: `hardcore.servers`
+        (a list), else the single `hardcore.server`."""
+        configured = self.get_config().get('hardcore', {}).get('servers') or []
+        selectors = [str(s).strip() for s in configured if str(s).strip()]
+        return selectors or [self.hardcore_server_selector()]
+
+    async def _resolve_hardcore_servers(self, cursor) -> list[str]:
+        names: list[str] = []
+        for selector in self.hardcore_server_selectors():
+            name = await self._resolve_campaign_server(cursor, selector, 'hardcore')
+            if name not in names:
+                names.append(name)
+        return names
+
     def hardcore_rules(self) -> list[tuple[str, dict[str, Any]]]:
         rules = self.get_config().get('rules', {})
         return [
@@ -379,14 +394,11 @@ class AwardAutomation(Plugin):
                         )
 
                 if self.hardcore_rules():
-                    selector = self.hardcore_server_selector()
                     try:
-                        resolved_name = await self._resolve_campaign_server(
-                            cursor, selector, 'hardcore'
-                        )
+                        resolved_names = await self._resolve_hardcore_servers(cursor)
                         self.log.info(
-                            "AwardAutomation Hardcore medals use server '%s' in campaign ID %s.",
-                            resolved_name, self.campaign_id(),
+                            "AwardAutomation Hardcore medals use server(s) %s in campaign ID %s.",
+                            ', '.join(resolved_names), self.campaign_id(),
                         )
                     except RuntimeError as ex:
                         self.log.error("AwardAutomation Hardcore configuration: %s", ex)
@@ -437,7 +449,9 @@ class AwardAutomation(Plugin):
                           BETWEEN c.start AND COALESCE(c.stop, NOW() AT TIME ZONE 'utc')
                       AND tsrange(
                             s.hop_on,
-                            COALESCE(s.hop_off, NOW() AT TIME ZONE 'utc'),
+                            -- GREATEST: the bot's close_all_statistics can leave hop_off < hop_on,
+                            -- and an inverted tsrange raises, which used to stop the whole scan.
+                            GREATEST(s.hop_on, COALESCE(s.hop_off, NOW() AT TIME ZONE 'utc')),
                             '[)'
                           ) && tsrange(
                             c.start,
@@ -451,16 +465,14 @@ class AwardAutomation(Plugin):
             try:
                 async with self.apool.connection() as conn:
                     async with conn.cursor(row_factory=dict_row) as cursor:
-                        server_name = await self._resolve_campaign_server(
-                            cursor, self.hardcore_server_selector(), 'hardcore'
-                        )
+                        server_names = await self._resolve_hardcore_servers(cursor)
                         await cursor.execute("""
                             SELECT DISTINCT player_ucid
                             FROM hardcore_sessions
                             WHERE settled = TRUE
                               AND campaign_id = %s
-                              AND server_name = %s
-                        """, (self.campaign_id(), server_name))
+                              AND server_name = ANY(%s::TEXT[])
+                        """, (self.campaign_id(), server_names))
                         ucids.update(row['player_ucid'] for row in await cursor.fetchall())
                 self._hardcore_error_logged = False
             except Exception:
@@ -772,7 +784,9 @@ class AwardAutomation(Plugin):
               AND (%s::TEXT IS NULL OR m.server_name = %s)
               AND tsrange(
                     s.hop_on,
-                    COALESCE(s.hop_off, NOW() AT TIME ZONE 'utc'),
+                    -- GREATEST: the bot's close_all_statistics can leave hop_off < hop_on,
+                    -- and an inverted tsrange raises, which used to stop the whole scan.
+                    GREATEST(s.hop_on, COALESCE(s.hop_off, NOW() AT TIME ZONE 'utc')),
                     '[)'
                   ) && tsrange(
                     c.start,
@@ -957,14 +971,29 @@ class AwardAutomation(Plugin):
                 for rule_key, rule in rules:
                     scope_key = self._scope_cache_key(rule)
                     if scope_key not in metrics_cache:
-                        metrics_cache[scope_key] = await self._campaign_metrics(
-                            cursor,
-                            ucid,
-                            rule_key,
-                            rule,
-                            cargo_by_scope.get(scope_key, []),
-                        )
-                    campaign, metrics, scope_server = metrics_cache[scope_key]
+                        try:
+                            metrics_cache[scope_key] = await self._campaign_metrics(
+                                cursor,
+                                ucid,
+                                rule_key,
+                                rule,
+                                cargo_by_scope.get(scope_key, []),
+                            )
+                        except RuntimeError as ex:
+                            # A misconfigured server scope (unknown server, an
+                            # instance name now matching two servers, a server
+                            # outside the campaign) disables THIS rule only.
+                            # It used to abort -- and roll back -- every other
+                            # statistical rule for every pilot, every scan.
+                            metrics_cache[scope_key] = ex
+                    cached = metrics_cache[scope_key]
+                    if isinstance(cached, RuntimeError):
+                        results.append(ProcessResult(
+                            CycleAction.NONE, ucid, 1, empty_snapshot,
+                            detail=f"Rule skipped: {cached}", rule_key=rule_key,
+                        ))
+                        continue
+                    campaign, metrics, scope_server = cached
                     if not campaign or not metrics:
                         results.append(ProcessResult(
                             CycleAction.NONE,
@@ -1156,17 +1185,18 @@ class AwardAutomation(Plugin):
         cursor,
         ucid: str,
         campaign_id: int,
-        server_name: str,
+        server_names: list[str],
     ) -> int:
+        # One streak across all Hardcore servers, newest session first.
         await cursor.execute("""
             SELECT hardcore_at_start, hardcore_revoked, gross_half_units
             FROM hardcore_sessions
             WHERE player_ucid = %s
               AND settled = TRUE
               AND campaign_id = %s
-              AND server_name = %s
+              AND server_name = ANY(%s::TEXT[])
             ORDER BY COALESCE(settled_at, connected_at) DESC, id DESC
-        """, (ucid, campaign_id, server_name))
+        """, (ucid, campaign_id, server_names))
         return hardcore_session_streak(await cursor.fetchall())
 
     async def process_hardcore_milestones(self, ucid: str) -> list[ProcessResult]:
@@ -1193,11 +1223,10 @@ class AwardAutomation(Plugin):
                         rule_key=rule_key,
                     ) for rule_key, _ in self.hardcore_rules()]
 
-                server_name = await self._resolve_campaign_server(
-                    cursor, self.hardcore_server_selector(), 'hardcore'
-                )
+                server_names = await self._resolve_hardcore_servers(cursor)
+                server_name = ', '.join(server_names)
                 streak = await self._hardcore_streak(
-                    cursor, ucid, campaign['id'], server_name
+                    cursor, ucid, campaign['id'], server_names
                 )
 
                 for rule_key, rule in self.hardcore_rules():
@@ -1339,7 +1368,11 @@ class AwardAutomation(Plugin):
 
     async def scan(self, ucid: str | None = None) -> list[ProcessResult]:
         async with self._scan_lock:
-            ucids = [ucid] if ucid else await self._candidate_ucids()
+            try:
+                ucids = [ucid] if ucid else await self._candidate_ucids()
+            except Exception:
+                self.log.exception("AwardAutomation could not list candidate pilots; skipping this scan.")
+                return []
             results = []
             for player_ucid in ucids:
                 try:
@@ -1400,7 +1433,12 @@ class AwardAutomation(Plugin):
 
     @tasks.loop(minutes=1)
     async def reconcile(self):
-        await self.scan()
+        # An exception escaping a tasks.loop stops the loop for good: automatic
+        # awards would silently end until the next bot restart.
+        try:
+            await self.scan()
+        except Exception:
+            self.log.exception("AwardAutomation scan failed; retrying on the next interval.")
 
     @reconcile.before_loop
     async def before_reconcile(self):
@@ -1468,13 +1506,11 @@ class AwardAutomation(Plugin):
                             raise RuntimeError(
                                 f"Campaign ID {self.campaign_id()} is not active."
                             )
-                        server_name = await self._resolve_campaign_server(
-                            cursor, self.hardcore_server_selector(), 'hardcore'
-                        )
+                        server_names = await self._resolve_hardcore_servers(cursor)
                         data['hardcore_streak'] = await self._hardcore_streak(
-                            cursor, ucid, campaign['id'], server_name
+                            cursor, ucid, campaign['id'], server_names
                         )
-                        data['hardcore_server'] = server_name
+                        data['hardcore_server'] = ', '.join(server_names)
             except Exception as ex:
                 data['hardcore_error'] = str(ex)
         return data
@@ -1484,9 +1520,10 @@ class AwardAutomation(Plugin):
     @utils.app_has_role('DCS Admin')
     @app_commands.describe(user=_("Pilot to inspect"))
     async def automation_status(self, interaction: discord.Interaction, user: discord.Member):
+        await interaction.response.defer(ephemeral=True)
         ucid = await self.bot.get_ucid_by_member(user)
         if not ucid:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 _("User {} is not linked to DCS.").format(user.display_name), ephemeral=True
             )
             return
@@ -1590,7 +1627,7 @@ class AwardAutomation(Plugin):
         if row['hardcore_streak'] is not None:
             hardcore_lines = [
                 _("Server: **{}**").format(
-                    row.get('hardcore_server', self.hardcore_server_selector())
+                    row.get('hardcore_server', ', '.join(self.hardcore_server_selectors()))
                 ),
                 _("Current qualifying streak: **{} sessions**").format(
                     row['hardcore_streak']
@@ -1615,7 +1652,7 @@ class AwardAutomation(Plugin):
                 value=_("Unavailable: {}").format(row['hardcore_error']),
                 inline=False,
             )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
     @awardautomation.command(name="scan", description=_("Run the automatic-award check now"))
     @app_commands.guild_only()

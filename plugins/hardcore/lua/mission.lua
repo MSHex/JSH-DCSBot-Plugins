@@ -1,6 +1,7 @@
 -- All geometry and pre-incident evidence are obtained in the mission environment.
 -- No core bot or user mission file is modified.
-if dcsbot.hardcore then return end
+-- Load only where DCSServerBot is present, and only once per mission.
+if not dcsbot or dcsbot.hardcore then return end
 local h = {actors={}, units={}, generations={}, seq=0, cfg={}, geometry={}}
 dcsbot.hardcore = h
 local function safe(fn) local ok,v=pcall(fn); if ok then return v end end

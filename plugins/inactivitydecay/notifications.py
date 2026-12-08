@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import discord
 from psycopg.rows import dict_row
 
-from .rules import State, evaluate
+from .rules import State, evaluate, primary_link
 
 WARNINGS = ('warn_first', 'warn_removal', 'warn_entry')
 STAFF_AUDITS = ('deduct', 'removed', 'stopped', 'leave_start', 'leave_end')
@@ -40,8 +40,8 @@ class NotificationMixin:
         await cur.execute('''SELECT ucid, last_seen, manual FROM players
             WHERE discord_id=%s AND length(ucid)=32 ORDER BY ucid''', (row['discord_id'],))
         links = await cur.fetchall()
-        if (len(links) != 1 or not links[0]['manual'] or links[0]['last_seen'] is None
-                or links[0]['ucid'] != row['player_ucid']):
+        link = primary_link(links)
+        if not link or link[0] != row['player_ucid']:
             return False
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         await cur.execute('''SELECT * FROM inactivitydecay_leave
@@ -50,7 +50,9 @@ class NotificationMixin:
         if leave and (leave['until_at'] is None or leave['until_at'] > now):
             return False
         s = self.settings()
-        decision = evaluate(state, last_seen=self.active_time(row['player_ucid'], links[0]['last_seen']),
+        last_seen = max(self.active_time(x['ucid'], x['last_seen'])
+                        for x in links if x['manual'] and x['last_seen'] is not None)
+        decision = evaluate(state, last_seen=last_seen,
                             now=now, group=group[0], grace=group[1], rollout_days=s['rollout_days'],
                             warning_days=s['warning_days'], final_months=s['final_months'])
         return decision.state.episode == row['episode'] and decision.action == row['kind']

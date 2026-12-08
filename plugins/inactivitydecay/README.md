@@ -1,4 +1,4 @@
-# InactivityDecay 1.3
+# InactivityDecay 1.4
 
 Version 1.2 includes the pilot's Discord display name, username, and Discord ID
 in staff-channel notices and direct messages. Names are resolved at delivery,
@@ -7,7 +7,7 @@ Names are escaped and notifications do not ping members or roles.
 
 Version 1.3 minimizes pilot DMs and suppresses routine reset messages in both
 DMs and the staff channel, including queued messages from previous versions.
-To upgrade from 1.1 or 1.2, stop the bot, install the new `inactivitydecay.zip`,
+To upgrade from 1.1 or 1.2, stop the bot, replace the `plugins/inactivitydecay` folder,
 and restart. Keep your external YAML and role IDs. The bot automatically adds
 the delivery-status and saved-name columns; no manual SQL or new settings are needed.
 
@@ -50,7 +50,7 @@ AwardAutomation, or Hardcore files. Hardcore is not required.
 
 | Rule | Behavior |
 |---|---|
-| Eligibility | Must currently hold Pilot role **111111111111111111** in the Discord guild |
+| Eligibility | Must currently hold the configured Pilot role (`pilot_role_id`) in the Discord guild |
 | E-1 / unranked | Remove configured rank roles and Pilot after one calendar month; no credit reads or changes |
 | Activity | Connection to any DCS server managed by this bot; flying is unnecessary |
 | Credit scope | Campaign ID **1**, once per pilot, regardless of server count |
@@ -97,26 +97,22 @@ correctly so a missing ID does not misclassify a higher-ranked pilot as unranked
 
 ## Install
 
-1. Stop DCSServerBot. Place **inactivitydecay.zip**, with that exact name, in
-   `C:\Users\Admin\Documents\DCSServerBot\plugins\`. The bot's loader extracts
-   it into `plugins/inactivitydecay/` on startup. Alternatively extract the ZIP
-   contents directly into that folder; `commands.py` must be immediately inside it.
-2. Add `inactivitydecay` to the existing `opt_plugins` list in `config/main.yaml`.
-   Keep all existing entries. Ensure `creditsystem` is loaded before it; `mission`
-   is also required and is normally a core plugin. Do not add a second YAML key.
-3. Copy the included `config/config.yaml` to
-   `config/plugins/inactivitydecay.yaml`. Edit this external configuration file.
-4. Pilot is already set to **111111111111111111**. Fill in `e1_role_ids`,
-   every enlisted rank role ID from E-2 through E-9S,
-   and every officer rank role ID from O-1 through O-7. Include your E-9 variants.
+1. Copy the `inactivitydecay` folder into the bot's `plugins/` folder, so that
+   `plugins/inactivitydecay/commands.py` exists.
+2. Add `inactivitydecay` to `opt_plugins` in `config/main.yaml`. It needs
+   `creditsystem` loaded too; `mission` is a core plugin.
+3. Copy `config/inactivitydecay.yaml` to `config/plugins/inactivitydecay.yaml`
+   and edit that copy.
+4. Set `pilot_role_id`, `e1_role_ids`, every enlisted rank role from E-2
+   through E-9S, and every officer rank role. Include your E-9 variants.
    Use Discord Developer Mode > Copy Role ID. Names are not used for matching.
-5. Set `notify_channel` to your staff notification channel ID, or ensure the
-   bot's audit channel is configured. Optionally add exempt role IDs.
-6. Keep `enabled: false` initially. Start the bot; it creates its tables and
-   registers the `/inactivity` commands. Run `/inactivity preview` and review
-   eligibility, balances, skipped records, and dates in the CSV.
-7. Set `enabled: true` and restart the bot. The first applied scan enrolls pilots
-   and starts their notice periods. A preview never starts a timer or writes state.
+5. Set `notify_channel` to your staff channel, or make sure the bot's audit
+   channel is configured. Optionally add exempt role IDs.
+6. Keep `enabled: false` at first. Start the bot; it creates its tables and
+   registers `/inactivity`. Run `/inactivity preview` and review eligibility,
+   balances, skipped records and dates in the CSV.
+7. Set `enabled: true` and restart. The first applied scan enrols pilots and
+   starts their notice periods. A preview never starts a timer or writes state.
 
 Example list syntax (replace these illustrative IDs with your real IDs):
 
@@ -151,14 +147,35 @@ processed for final removal. A failed permission check prevents final zeroing;
 it appears in the log and scan report for staff to resolve.
 
 The package uses the bot's existing Python dependencies. No extra dependency
-installation or manual SQL is required. Keep a copy of the ZIP, external YAML,
-and database backup. Normal updates do not require editing or patching core
+installation or manual SQL is required. Keep a copy of the external YAML and a
+database backup. Normal updates do not require editing or patching core
 files, but a clean reinstall/deletion of custom plugins still requires restoring
 this plugin, and future bot API changes can require compatibility updates.
 
+## Configuration
+
+Every key, its range and its meaning are in `schemas/inactivitydecay_schema.yaml`,
+which the bot validates on load. Only `DEFAULT` is read: decay is guild-wide,
+not per server.
+
+## Upgrade to 1.4
+
+Nothing to do. On the first start the bot runs `db/update_v1.3.sql`, which adds
+foreign keys to `players` and `campaigns`: a UCID change now carries into the
+plugin's tables, and deleting a player or campaign removes their rows. Existing
+rows are not re-checked, so an old orphan cannot block the upgrade. The ledger
+keeps no player FK: staff events (leave, resume, reinstate) are recorded with
+an empty UCID.
+
+`tests/inactivitydecay_e2e_check.py` runs the real plugin against PostgreSQL
+(fresh install and the 1.3 upgrade) with a simulated Discord guild, over seven
+months: enrolment, warning DMs, monthly 10% deductions, E-1 removal,
+exempt roles, two-UCID skips, a returning pilot, final zeroing and role
+removal (ranks first, Pilot last) and staff notices.
+
 ## Upgrade from 1.0
 
-Stop the bot, replace the plugin using **inactivitydecay.zip**, and update your
+Stop the bot, replace the `plugins/inactivitydecay` folder, and update your
 existing `config/plugins/inactivitydecay.yaml` (it takes precedence over the
 bundled template):
 
@@ -174,21 +191,20 @@ No manual database migration is needed. Existing ranked assessment dates and
 ledger records remain. Old completed-removal locks are retired on reconciliation;
 pending removal is cancelled for anyone who no longer has Pilot.
 
-## Administrator commands
+## Discord Commands
 
-All commands require a Discord role mapped to the bot's **DCS Admin** permission
-in `config/services/bot.yaml`. The bot owner can also run them unless the node's
-`restrict_owner` setting is enabled. Holding Pilot alone does not grant access;
-Discord Administrator alone is not a replacement for the bot's role mapping.
-Users may see slash commands in Discord even when the execution check denies them.
+| Command                | Parameter          | Channel | Role      | Description                                                                 |
+|------------------------|--------------------|---------|-----------|-----------------------------------------------------------------------------|
+| /inactivity preview    | [user]             | all     | DCS Admin | Read-only CSV of planned actions; optionally for one member.                |
+| /inactivity scan       | [user]             | all     | DCS Admin | Apply due actions now. Needs `enabled: true`.                               |
+| /inactivity leave      | user, days, reason | all     | DCS Admin | Exempt a pilot for `days`; 0 means indefinite.                              |
+| /inactivity resume     | user               | all     | DCS Admin | End approved leave. Exempt Discord roles still apply.                       |
+| /inactivity reinstate  | user, reason       | all     | DCS Admin | Reset tracking. Assigns no roles and refunds no credits.                    |
 
-| Command | Result |
-|---|---|
-| `/inactivity preview [user]` | Read-only CSV of planned actions; optionally one member |
-| `/inactivity scan [user]` | Apply due actions immediately; requires enabled configuration |
-| `/inactivity leave user days reason` | Exempt for that many days; 0 means indefinite |
-| `/inactivity resume user` | End approved leave; exempt Discord roles still apply |
-| `/inactivity reinstate user reason` | Optional administrative reset of tracking; no role assignment or credit refund |
+DCS Admin is the bot's role mapping in `config/services/bot.yaml`; holding
+Pilot, or Discord's own Administrator permission, does not grant access.
+Discord may show the commands to members the check then refuses. All replies
+are ephemeral.
 
 Approved leave and exempt roles stop assessments and final removal before the
 final zeroing transaction commits. Once protection ends, the next scan grants
@@ -226,7 +242,10 @@ uncommitted credit assessment, the transaction is rolled back.
   across all managed servers. It queries every eligible member directly rather
   than invoking the report command or inheriting its display limit. Immediate
   connection events and currently connected players also prevent inactivity.
-- Requires exactly one verified 32-character UCID link with a last-seen date.
+- Uses the member's verified 32-character UCID links with a last-seen date.
+  With several, the most recently seen UCID is the one whose credits are
+  deducted, and flying on any of them counts as activity. Unverified links
+  are ignored.
   Ambiguous/unverified links are skipped for all groups; it does not guess
   identities or measure DCS inactivity from Discord activity. Ranked credit
   policies also require an existing wallet and active campaign 1. E-1/unranked

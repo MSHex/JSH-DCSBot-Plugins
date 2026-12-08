@@ -36,5 +36,5 @@ DEFAULT:
   incident_merge_seconds: 3
 
 # Exact DCSServerBot INSTANCE name, not displayed multiplayer name.
-"DCS.dcs_serverrelease":
+"your-instance-name":
   enabled: true

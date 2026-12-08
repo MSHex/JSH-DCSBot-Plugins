@@ -1,26 +1,28 @@
 schema;inactivity_role_ids:
   type: seq
   nullable: false
+  desc: Discord role IDs (Developer Mode > Copy Role ID). Names are not matched.
+  example: "[222222222222222222, 333333333333333333]"
   sequence:
-    - {type: int, nullable: false, range: {min: 1}, unique: true}
+    - {type: int, nullable: false, range: {min: 1}, unique: true, desc: "One Discord role ID.", example: "222222222222222222"}
 
 schema;element_schema:
   type: map
   nullable: false
   mapping:
-    enabled: {type: bool, nullable: false}
-    campaign_id: {type: int, nullable: false, range: {min: 1}}
-    pilot_role_id: {type: int, nullable: false, range: {min: 0}}
-    enlisted_role_ids: {include: inactivity_role_ids}
-    e1_role_ids: {include: inactivity_role_ids}
-    officer_role_ids: {include: inactivity_role_ids}
-    exempt_role_ids: {include: inactivity_role_ids}
-    deduction_percent: {type: int, nullable: false, range: {min: 1, max: 100}}
-    removal_months: {type: int, nullable: false, range: {min: 1, max: 60}}
-    rollout_notice_days: {type: int, nullable: false, range: {min: 7, max: 365}}
-    warning_days: {type: int, nullable: false, range: {min: 1, max: 30}}
-    notify_pilot: {type: bool, nullable: false}
-    notify_channel: {type: int, nullable: false, range: {min: 1}}
+    enabled: {type: bool, nullable: false, desc: "Apply deductions and removals. Keep false until /inactivity preview looks right.", example: "false"}
+    campaign_id: {type: int, nullable: false, range: {min: 1}, desc: "ID in the campaigns table whose credits are deducted.", example: "1"}
+    pilot_role_id: {type: int, nullable: false, range: {min: 0}, desc: "The Pilot role. Only members holding it are tracked; 0 means not configured.", example: "111111111111111111"}
+    enlisted_role_ids: {include: inactivity_role_ids, desc: "Every enlisted rank role from E-2 up, including E-9 variants.", example: "[222222222222222222]"}
+    e1_role_ids: {include: inactivity_role_ids, desc: "The E-1 role. Members with no configured rank are treated as E-1 too.", example: "[555555555555555555]"}
+    officer_role_ids: {include: inactivity_role_ids, desc: "Every officer rank role that decays. Must not overlap the enlisted roles.", example: "[333333333333333333]"}
+    exempt_role_ids: {include: inactivity_role_ids, desc: "Roles that pause tracking entirely (leave, staff).", example: "[]"}
+    deduction_percent: {type: int, nullable: false, range: {min: 1, max: 100}, desc: "Percent of the campaign balance deducted per overdue month.", example: "10"}
+    removal_months: {type: int, nullable: false, range: {min: 1, max: 60}, desc: "Months after the first assessment before ranks and Pilot are removed.", example: "6"}
+    rollout_notice_days: {type: int, nullable: false, range: {min: 7, max: 365}, desc: "Minimum notice given when a pilot is first enrolled.", example: "7"}
+    warning_days: {type: int, nullable: false, range: {min: 1, max: 30}, desc: "Days before a deduction or removal that the warning is sent.", example: "7"}
+    notify_pilot: {type: bool, nullable: false, desc: "DM pilots their warnings. Deductions and admin changes never DM.", example: "true"}
+    notify_channel: {type: int, nullable: false, range: {min: 1}, desc: "Staff channel for notices; the bot's audit channel when omitted.", example: "444444444444444444"}
 
 type: map
 func: check_main_structure

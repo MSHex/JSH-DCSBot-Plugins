@@ -1,4 +1,4 @@
-# Plugin "Hardcore" (Hardcore Economy 2.1)
+# Plugin "Hardcore" (Hardcore Economy 2.2)
 
 Hardcore mode and the flight economy: pays credits per completed block of time,
 with deductions for aircraft losses, and revokes Hardcore membership when a
@@ -6,6 +6,19 @@ sortie ends badly outside friendly ground.
 
 Written by **Joker**. 2.1 adds a separate support clock, a telemetry-driven
 protection system, a first-ejection allowance, and mission-side Lua.
+
+## What changed in 2.2
+
+Several instances can run Hardcore. The player commands used to refuse to
+work at all ("must have exactly one server with `enabled: true`") as soon as a
+second instance was enabled; they now use any enabled instance in the running
+campaign, preferring the one the pilot is flying on. Only instances in
+*different* running campaigns are refused, since the buy-in would be ambiguous.
+
+Also brought up to the DCSServerBot plugin guide: every slash command defers before
+touching the database (no more "The application did not respond" on a slow
+query), `lua/mission.lua` loads only where DCSServerBot is present, and the
+sample config uses a placeholder instance name. No schema or config change.
 
 ## What changed in 2.1
 
@@ -154,19 +167,37 @@ the geometry your maps and carrier modules actually supply.
 | `incident_merge_seconds` | Window for grouping incident messages per airframe. |
 | `dm_receipt` | One grouped DM at settlement. |
 
-## Receipts and commands
+## Receipts
 
 A single configurable DM (`dm_receipt`) at settlement groups participation,
 deaths and crashes, ejections, safe and unprotected reslots, the aircraft
 deduction, support earnings, the deposit, the balance and Hardcore status. There
 are no per-incident DMs.
 
-| Command | Role |
-| --- | --- |
-| `/hardcore status`, `join`, `leave` | the configured DCS role |
-| `/hardcore admin_check`, `admin_set` | DCS Admin |
+## Discord Commands
+
+| Command                 | Parameter        | Channel | Role      | Description                                                        |
+|-------------------------|------------------|---------|-----------|--------------------------------------------------------------------|
+| /hardcore status        |                  | all     | DCS       | Your mode, campaign balance and the current session's earnings.    |
+| /hardcore join          |                  | all     | DCS       | Pay `buyin_fee` and enter Hardcore. Refused during an open session. |
+| /hardcore leave         |                  | all     | DCS       | Leave Hardcore. The buy-in is not refunded.                        |
+| /hardcore admin_check   | member           | all     | DCS Admin | Inspect a member's mode, balance and open session.                 |
+| /hardcore admin_set     | member, active   | all     | DCS Admin | Force a member into or out of Hardcore (not during a session).     |
 
 All replies are ephemeral.
+
+## Tables
+
+| Table                    | Holds                                                                    |
+|--------------------------|--------------------------------------------------------------------------|
+| `hardcore_status`        | Per pilot: Hardcore on/off, who changed it, ejection allowance used.     |
+| `hardcore_wallet_carry`  | Per campaign and pilot: the half-credit carried between settlements.     |
+| `hardcore_sessions`      | One row per connection: eligible time per category, losses, payout.      |
+| `hardcore_events`        | Incidents recorded during a session, each counted once.                  |
+
+All reference `players(ucid)` and `servers(server_name)` with
+`ON UPDATE CASCADE ON DELETE CASCADE`, so a UCID change or a deleted player
+needs no extra handling.
 
 ## AwardAutomation
 
@@ -197,6 +228,13 @@ Unchanged from 2.0, and distinct from every other writer in this repository —
 see the "who writes credits" table in the repository README.
 
 ## Tests
+
+`tests/hardcore_e2e_check.py` runs the real economy against PostgreSQL with
+DCSServerBot's schema: buy-in, block earnings, half-credit carry, ejection
+allowance, revocation, protected losses, support slots, `max_points`, restart
+reconciliation, and server selection with your live `hardcore.yaml`
+(`python3 -B tests/hardcore_e2e_check.py <DCSServerBot> [DSN] [hardcore.yaml]`).
+
 
 From the **repository root**:
 

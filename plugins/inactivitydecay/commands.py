@@ -1,8 +1,11 @@
+from __future__ import annotations
+
 import asyncio
 import io
 import csv
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import discord
@@ -14,7 +17,10 @@ from psycopg.types.json import Jsonb
 from core import Group, Plugin, PluginRequiredError, utils
 from .listener import InactivityDecayListener
 from .notifications import NotificationMixin, WARNINGS, STAFF_NOTICES, STAFF_AUDITS
-from .rules import State, evaluate, months_after, record_deduction, reduced_balance
+from .rules import State, evaluate, months_after, primary_link, record_deduction, reduced_balance
+
+if TYPE_CHECKING:
+    from services.bot import DCSServerBot  # annotations only: the tests load this module without the bot
 
 
 def utcnow():
@@ -28,8 +34,8 @@ class PilotEligibilityLost(RuntimeError):
 class InactivityDecay(NotificationMixin, Plugin[InactivityDecayListener]):
     inactivity = Group(name='inactivity', description='Manage inactivity credit decay')
 
-    def __init__(self, bot):
-        super().__init__(bot, InactivityDecayListener)
+    def __init__(self, bot: DCSServerBot, eventlistener=None):
+        super().__init__(bot, eventlistener)
         self.lock = asyncio.Lock()
         self.connections = {}
         self.ineligible = set()
@@ -94,7 +100,7 @@ class InactivityDecay(NotificationMixin, Plugin[InactivityDecayListener]):
 
     def has_pilot(self, member):
         return (not member.bot and member.id not in self.ineligible and
-                int(self.get_config().get('pilot_role_id', 111111111111111111))
+                int(self.get_config().get('pilot_role_id', 0))
                 in {r.id for r in member.roles})
 
     async def clear_tracking(self, cur, member_id, member=None, audit=True):
@@ -212,16 +218,18 @@ class InactivityDecay(NotificationMixin, Plugin[InactivityDecayListener]):
                     if state and state.pending:
                         return dict(user=member.id, action='finish_removal',
                                     ucid=saved['player_ucid'], state=state)
-                    # Discard link tokens and unverified links; never pick arbitrarily among UCIDs.
+                    # Discard link tokens and unverified links. With several verified
+                    # UCIDs, the most recently seen one is the pilot's account.
                     await cur.execute('''SELECT ucid, last_seen, manual FROM players
                         WHERE discord_id=%s AND length(ucid)=32 ORDER BY ucid FOR UPDATE''', (member.id,))
                     links = await cur.fetchall()
-                    if len(links) != 1 or not links[0]['manual'] or links[0]['last_seen'] is None:
-                        return dict(user=member.id, action='skip: requires exactly one verified UCID with last_seen')
-                    ucid = links[0]['ucid']
-                    if saved and saved['player_ucid'] != ucid:
-                        return dict(user=member.id, action='skip: UCID changed; use reinstate to re-enrol')
-                    last_seen = self.active_time(ucid, links[0]['last_seen'])
+                    link = primary_link(links)
+                    if not link:
+                        return dict(user=member.id, action='skip: no verified UCID with last_seen')
+                    ucid = link[0]
+                    # Flying on any linked account is activity.
+                    last_seen = max(self.active_time(row['ucid'], row['last_seen'])
+                                    for row in links if row['manual'] and row['last_seen'] is not None)
                     group = self.category(member)
                     if not state and not group:
                         return dict(user=member.id, action='skip: ambiguous enlisted/officer ranks')
@@ -497,7 +505,7 @@ class InactivityDecay(NotificationMixin, Plugin[InactivityDecayListener]):
     async def on_member_update(self, before, after):
         if after.guild.id != self.bot.guilds[0].id:
             return
-        pilot = int(self.get_config().get('pilot_role_id', 111111111111111111))
+        pilot = int(self.get_config().get('pilot_role_id', 0))
         had = pilot in {r.id for r in before.roles}
         has = pilot in {r.id for r in after.roles}
         if had and not has:
@@ -645,8 +653,8 @@ class InactivityDecay(NotificationMixin, Plugin[InactivityDecayListener]):
                                         'rollout notice period.', ephemeral=True)
 
 
-async def setup(bot):
+async def setup(bot: DCSServerBot):
     for dependency in ('mission', 'creditsystem'):
         if dependency not in bot.plugins:
             raise PluginRequiredError(dependency)
-    await bot.add_cog(InactivityDecay(bot))
+    await bot.add_cog(InactivityDecay(bot, InactivityDecayListener))

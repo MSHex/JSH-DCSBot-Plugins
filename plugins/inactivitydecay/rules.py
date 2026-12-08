@@ -99,3 +99,18 @@ def evaluate(state, *, last_seen, now, group, grace, protected=False,
 
 def record_deduction(state, now):
     return replace(state, first_at=state.first_at or now, count=state.count + 1)
+
+
+def primary_link(links):
+    """
+    The UCID to act on for a Discord member, from their `players` rows
+    ({ucid, last_seen, manual}). Only verified links (manual, with a
+    last_seen) count. Several UCIDs are normal -- a second PC, a reinstall --
+    so the most recently seen wins, and the pilot's activity is the newest
+    last_seen across all of them. None when nothing is verified.
+    """
+    verified = [link for link in links if link['manual'] and link['last_seen'] is not None]
+    if not verified:
+        return None
+    newest = max(verified, key=lambda link: (link['last_seen'], link['ucid']))
+    return newest['ucid'], newest['last_seen']

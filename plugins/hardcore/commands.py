@@ -26,33 +26,57 @@ class Hardcore(Plugin[HardcoreEventListener]):
             if self.get_config(server).get("enabled", False)
         ]
 
-    async def resolve_economy_server(self) -> Server | None:
+    async def resolve_economy_server(self, ucid: str | None = None) -> Server | None:
+        """
+        The server whose campaign the player-facing commands charge and report.
+
+        Several instances may run Hardcore. Balances live per campaign, so that
+        is fine as long as they all run the SAME campaign: prefer the server
+        where this pilot has an open session, else any of them. Enabled servers
+        in different running campaigns would make the charge ambiguous, so
+        that alone is refused.
+        """
         servers = self.economy_servers()
-        if len(servers) == 1:
-            return servers[0]
-        # This plugin intentionally requires exactly one enabled economy server
-        # for player-facing commands so balances cannot be charged against an
-        # ambiguous campaign.
-        return None
+        if len(servers) <= 1:
+            return servers[0] if servers else None
+        campaigns = {}
+        for server in servers:
+            campaign_id, _ = await self.economy.running_campaign(server)
+            if campaign_id:
+                campaigns.setdefault(campaign_id, []).append(server)
+        if len(campaigns) != 1:
+            return None
+        candidates = next(iter(campaigns.values()))
+        if ucid:
+            async with self.apool.connection() as conn:
+                cursor = await conn.execute(
+                    "SELECT server_name FROM hardcore_sessions WHERE player_ucid = %s AND NOT settled",
+                    (ucid,))
+                open_on = {row[0] for row in await cursor.fetchall()}
+            for server in candidates:
+                if server.name in open_on:
+                    return server
+        return candidates[0]
+
+    NO_SERVER = ("❌ No Hardcore server can be used: enable Hardcore on at least one instance, "
+                 "and make sure all enabled instances belong to the same running campaign.")
 
     @hardcore.command(description="Check your flight economy status and campaign balance.")
     @app_commands.guild_only()
     @utils.app_has_role("DCS")
     async def status(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         ucid = await self.bot.get_ucid_by_member(interaction.user)
         if not ucid:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "❌ Your Discord account is not linked to a DCS UCID.",
                 ephemeral=True
             )
             return
 
-        server = await self.resolve_economy_server()
+        server = await self.resolve_economy_server(ucid)
         if not server:
-            await interaction.response.send_message(
-                "❌ Hardcore Economy must have exactly one server with `enabled: true`.",
-                ephemeral=True
-            )
+            await interaction.followup.send(self.NO_SERVER, ephemeral=True)
             return
 
         data = await self.economy.status_for(server, ucid)
@@ -80,51 +104,50 @@ class Hardcore(Plugin[HardcoreEventListener]):
                     inline=False
                 )
 
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
     @hardcore.command(description="Pay the configured buy-in and activate Hardcore Mode.")
     @app_commands.guild_only()
     @utils.app_has_role("DCS")
     async def join(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         ucid = await self.bot.get_ucid_by_member(interaction.user)
         if not ucid:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "❌ Your Discord account is not linked to a DCS UCID.",
                 ephemeral=True
             )
             return
 
-        server = await self.resolve_economy_server()
+        server = await self.resolve_economy_server(ucid)
         if not server:
-            await interaction.response.send_message(
-                "❌ Hardcore Economy must have exactly one server with `enabled: true`.",
-                ephemeral=True
-            )
+            await interaction.followup.send(self.NO_SERVER, ephemeral=True)
             return
 
         ok, message, balance = await self.economy.enroll(server, ucid)
         if ok:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"🔥 **{message}**\nNew balance: **{balance:,} cr**",
                 ephemeral=True
             )
         else:
-            await interaction.response.send_message(f"❌ {message}", ephemeral=True)
+            await interaction.followup.send(f"❌ {message}", ephemeral=True)
 
     @hardcore.command(description="Leave Hardcore Mode. Buy-in fees are non-refundable.")
     @app_commands.guild_only()
     @utils.app_has_role("DCS")
     async def leave(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         ucid = await self.bot.get_ucid_by_member(interaction.user)
         if not ucid:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "❌ Your Discord account is not linked to a DCS UCID.",
                 ephemeral=True
             )
             return
 
         ok, message = await self.economy.leave(ucid)
-        await interaction.response.send_message(
+        await interaction.followup.send(
             ("🛡️ " if ok else "❌ ") + message,
             ephemeral=True
         )
@@ -133,20 +156,18 @@ class Hardcore(Plugin[HardcoreEventListener]):
     @app_commands.guild_only()
     @utils.app_has_role("DCS Admin")
     async def admin_check(self, interaction: discord.Interaction, member: discord.Member):
+        await interaction.response.defer(ephemeral=True)
         ucid = await self.bot.get_ucid_by_member(member)
         if not ucid:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"❌ {member.display_name} is not linked to a DCS UCID.",
                 ephemeral=True
             )
             return
 
-        server = await self.resolve_economy_server()
+        server = await self.resolve_economy_server(ucid)
         if not server:
-            await interaction.response.send_message(
-                "❌ Hardcore Economy must have exactly one server with `enabled: true`.",
-                ephemeral=True
-            )
+            await interaction.followup.send(self.NO_SERVER, ephemeral=True)
             return
 
         data = await self.economy.status_for(server, ucid)
@@ -177,7 +198,7 @@ class Hardcore(Plugin[HardcoreEventListener]):
         else:
             embed.add_field(name="Open Session", value="None", inline=False)
 
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
     @hardcore.command(description="[ADMIN] Force a member into or out of Hardcore Mode.")
     @app_commands.guild_only()
@@ -188,16 +209,17 @@ class Hardcore(Plugin[HardcoreEventListener]):
         member: discord.Member,
         active: bool
     ):
+        await interaction.response.defer(ephemeral=True)
         ucid = await self.bot.get_ucid_by_member(member)
         if not ucid:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"❌ {member.display_name} is not linked to a DCS UCID.",
                 ephemeral=True
             )
             return
 
         if await self.economy.has_open_session(ucid):
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "❌ Refusing to change mode while that player has an open economy session.",
                 ephemeral=True
             )
@@ -206,7 +228,7 @@ class Hardcore(Plugin[HardcoreEventListener]):
         await self.economy.set_hardcore(
             ucid, active, f"ADMIN:{interaction.user.id}"
         )
-        await interaction.response.send_message(
+        await interaction.followup.send(
             f"🛠️ {member.display_name} is now "
             f"{'🔥 HARDCORE' if active else '🛡️ NORMAL'}.",
             ephemeral=True

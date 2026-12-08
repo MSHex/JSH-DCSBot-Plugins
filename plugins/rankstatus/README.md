@@ -36,11 +36,19 @@ browser's duplicate filename or an old extracted copy from leaving the previous 
 
 Players need the configured DCS Discord role. The selected user must have a linked DCS account.
 
-## Command
+## Configuration
 
-| Command      | Role | Description |
-|--------------|------|-------------|
-| /pilot status [user] | DCS | Shows a linked pilot's campaign status, combat record, profile, awards, and ribbon rack. |
+RankStatus has no configuration file of its own. It reads the ranks from
+`creditsystem.yaml` (and granted ranks from `jsh_ranks.yaml` when that plugin
+is installed), so there is nothing to add under `config/plugins/`.
+
+## Discord Commands
+
+| Command       | Parameter | Channel | Role | Description                                                                                  |
+|---------------|-----------|---------|------|----------------------------------------------------------------------------------------------|
+| /pilot status | [user]    | all     | DCS  | A linked pilot's campaign status, combat record, profile, awards and ribbon rack. Defaults to you. |
+
+Ephemeral or public according to the bot's usual `ephemeral` setting.
 
 ## Data and privacy
 

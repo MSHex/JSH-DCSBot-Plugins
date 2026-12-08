@@ -1,4 +1,4 @@
-# AwardAutomation 1.6
+# AwardAutomation 1.7
 
 AwardAutomation is a standalone DCSServerBot 3.x plugin. Version 1.6 provides
 the reusable award/credit ledger and automates seven Logbook medals from
@@ -87,7 +87,7 @@ The streak is consecutive. A revoked Hardcore session resets it, as does a
 billable Normal session. Zero-block disconnects are ignored. These medals are
 one-time milestones; the automation ledger prevents repeat payouts.
 
-For this installation, the only Hardcore server is `DCS.dcs_serverrelease`.
+Set `hardcore.server` to the one instance that runs Hardcore.
 Sessions from other servers or campaigns cannot extend or break this streak.
 
 Hardcore is optional. If it is absent or inaccessible, the two streak rules are
@@ -195,7 +195,7 @@ The reward destination is a stable campaign database ID. This installation uses:
 campaign_id: 1
 
 hardcore:
-  server: DCS.dcs_serverrelease
+  server: your-instance-name
 ```
 
 Campaign ID 1 currently represents `Jokers' Initial Campaign`. Its name is read
@@ -212,7 +212,7 @@ rules:
 
   aerial_achievement:
     scope: server
-    server: DCS.dcs_serverrelease
+    server: your-instance-name
 ```
 
 `scope: campaign` combines missions from every `campaigns_servers` row for
@@ -265,12 +265,51 @@ AwardAutomation has its own isolated schema directory and does not load or alter
 Cloud. Check the installed `plugins/cloud/schemas` directory for duplicate or
 stale schema files if that error continues.
 
-## Admin commands
+## Hardcore on several servers (1.7)
 
-| Command | Access | Purpose |
-|---|---|---|
-| `/awardautomation status user` | DCS Admin | Show qualifications, campaign-stat progress, recurring next thresholds, Hardcore streak, and rule states. |
-| `/awardautomation scan [user]` | DCS Admin | Run reconciliation immediately for one pilot or everyone. |
+```yaml
+hardcore:
+  servers:
+    - JSH Dedicated Campaign
+    - DCS.dcs_serverrelease
+```
+
+Sessions on every listed server (or instance) count toward the Hardcore
+medals, as one streak, newest session first. A single `server:` still works.
+
+## Resilience (1.7)
+
+- A `statistics` row with `hop_off` before `hop_on` (left by the bot's own
+  `close_all_statistics`) no longer stops the scan; it counts as zero time.
+  Before, one such row anywhere in the campaign made **every** scan fail and
+  stopped the reconcile loop until the bot restarted.
+- A server-scoped rule whose `server` cannot be used -- unknown, an instance
+  name that matches two servers (as after a node move), or a server outside
+  the campaign -- now skips only that rule, with the reason in the log.
+  Before, it aborted and rolled back every other statistical rule for every
+  pilot, on every scan.
+- The reconcile loop survives any scan error and retries next interval.
+
+`tests/awardautomation_e2e_check.py` runs the real plugin against
+PostgreSQL with DCSServerBot's schema and covers all of the above.
+
+## Discord Commands
+
+| Command                 | Parameter | Channel | Role      | Description                                                                                              |
+|-------------------------|-----------|---------|-----------|----------------------------------------------------------------------------------------------------------|
+| /awardautomation status | user      | all     | DCS Admin | Qualifications, campaign-stat progress, next recurring thresholds, Hardcore streak and rule states.      |
+| /awardautomation scan   | [user]    | all     | DCS Admin | Run reconciliation now for one pilot, or everyone.                                                       |
+
+Both replies are ephemeral.
+
+## Tables
+
+| Table                    | Holds                                                                       |
+|--------------------------|-----------------------------------------------------------------------------|
+| `awardautomation_state`  | Per pilot and rule: locked/eligible state and the last cycle paid.          |
+| `awardautomation_ledger` | Every medal and payout granted, once per pilot, rule and cycle.             |
+
+Both reference `players(ucid)` with `ON UPDATE CASCADE ON DELETE CASCADE`.
 
 Automatically granted medals are stored in `logbook_pilot_awards`, so they and
 their ribbons appear in `/pilot status` without changing RankStatus.

@@ -12,9 +12,9 @@ DCSServerBot's documentation.
   commits as `MSHex <mshex@users.noreply.github.com>`. Other contributors
   (Joker) commit under their own GitHub `…@users.noreply.github.com` address.
   Never a real name or personal email, in any public repo.
-- **Never commit live config.** Real UCIDs, Discord role names, channel IDs
-  and tokens stay out. Sample configs use placeholder instance names
-  (`your-instance-name`) and empty UCID lists.
+- **Never commit live config.** Real UCIDs, Discord **user** IDs and tokens
+  stay out. Discord role IDs and role names are fine. Sample configs use
+  placeholder instance names (`your-instance-name`) and empty UCID lists.
 - **Foothold is GPL-3.0-only.** Do not copy its code into this MIT repo. Read
   it to understand behaviour; reimplement rather than lift.
 - **DCSBattleground has no licence file.** Do not redistribute a patched
@@ -60,6 +60,10 @@ python3 -B tests/bgb_replace_sql_check.py "host=… dbname=postgres user=postgre
   this way.
 
 Both are covered by `tests/test_plugin_packaging.py`. Run it before tagging.
+`tests/test_plugin_standards.py` checks the rest of DCSServerBot's plugin guide
+(commands defer first, cascading FKs, guarded `mission.lua`, no live IDs in
+sample configs, a Discord Commands table) for the plugins listed in it; add a
+plugin there once it meets the guide.
 
 ### Config
 
@@ -267,6 +271,7 @@ neither MOOSE nor the FunkMan package — only `{X, Z, Alt, AoA}` plus
 | `jsh_awards` | Monthly awards board |
 | `jsh_doctor` | `/jsh doctor`: the silent-mistake checks from this file |
 | `jsh_logistics` | Credits per Foothold delivery and per minute flown in a logistics aircraft |
+| `inactivitydecay` | Monthly credit deduction, then rank and Pilot removal, for inactive Discord pilots |
 
 `rankstatus` imports `jsh_ranks.grants` **lazily, inside the method**: at
 module level it would make rankstatus fail to load without `jsh_ranks`, and

@@ -30,3 +30,7 @@ scratch/
 
 # Excel lock files
 ~$*.xlsx
+
+# Python bytecode
+__pycache__/
+*.pyc

@@ -360,6 +360,23 @@ async def main():
     await p5.scan()
     check(awards('trucker') == ['14'], f"...and the next 150 cargo hours pay one Airman's Medal (got {awards('trucker')})")
 
+    # 7. A statistical rule over a list of servers.
+    def s7():
+        instances_ok()
+        pilot('split'); pilot('elsewhere')
+        flight('split', 'Campaign NA', 10, air_kills=30)
+        flight('split', 'Foothold', 10, air_kills=25)            # 55 across both
+        flight('elsewhere', 'Campaign Old', 10, air_kills=80)    # server not listed
+        psql("INSERT INTO campaigns_servers VALUES (1, 'Campaign Old');")
+
+    def e7(p, r):
+        check('17' in awards('split'), f"30 + 25 air kills over two listed servers earn Aerial Achievement (got {awards('split')})")
+        check('17' not in awards('elsewhere'), f"kills on an unlisted server do not count (got {awards('elsewhere')})")
+    listed = config()
+    listed['rules']['aerial_achievement'].pop('server', None)
+    listed['rules']['aerial_achievement'].update(scope='server', servers=['JSH Dedicated Campaign', 'Foothold'])
+    await scenario('7. aerial_achievement.servers: figures added across the listed servers', s7, listed, e7)
+
     # 6. Hardcore streak medals across two servers.
     def s6():
         instances_ok()

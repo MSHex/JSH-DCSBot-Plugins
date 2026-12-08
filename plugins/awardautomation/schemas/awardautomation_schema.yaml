@@ -228,9 +228,20 @@ schema;air_force_cross_rule:
       nullable: false
       range:
         min: 1
-      desc: Restricts the rule to one server. Deprecated for rules that are campaign-wide; the top-level
+      desc: With scope server, the one server counted (use `servers` for several). Deprecated for rules that are campaign-wide; the top-level
         `hardcore.server` wins for the Hardcore medal.
       example: your-instance-name
+    servers:
+      type: seq
+      nullable: false
+      desc: Several servers (or instances) for scope server. Their figures are added together. Overrides
+        `server`.
+      example: '[your-instance-name, your-other-instance]'
+      sequence:
+      - type: str
+        nullable: false
+        desc: One server or instance name.
+        example: your-instance-name
   desc: Rule granting the Air Force Cross.
 schema;airmans_medal_rule:
   type: map
@@ -292,9 +303,20 @@ schema;airmans_medal_rule:
       nullable: false
       range:
         min: 1
-      desc: Restricts the rule to one server. Deprecated for rules that are campaign-wide; the top-level
+      desc: With scope server, the one server counted (use `servers` for several). Deprecated for rules that are campaign-wide; the top-level
         `hardcore.server` wins for the Hardcore medal.
       example: your-instance-name
+    servers:
+      type: seq
+      nullable: false
+      desc: Several servers (or instances) for scope server. Their figures are added together. Overrides
+        `server`.
+      example: '[your-instance-name, your-other-instance]'
+      sequence:
+      - type: str
+        nullable: false
+        desc: One server or instance name.
+        example: your-instance-name
   desc: Rule granting the Airman's Medal.
 schema;aerial_achievement_rule:
   type: map
@@ -354,9 +376,20 @@ schema;aerial_achievement_rule:
       nullable: false
       range:
         min: 1
-      desc: Restricts the rule to one server. Deprecated for rules that are campaign-wide; the top-level
+      desc: With scope server, the one server counted (use `servers` for several). Deprecated for rules that are campaign-wide; the top-level
         `hardcore.server` wins for the Hardcore medal.
       example: your-instance-name
+    servers:
+      type: seq
+      nullable: false
+      desc: Several servers (or instances) for scope server. Their figures are added together. Overrides
+        `server`.
+      example: '[your-instance-name, your-other-instance]'
+      sequence:
+      - type: str
+        nullable: false
+        desc: One server or instance name.
+        example: your-instance-name
   desc: Rule granting the Aerial Achievement Medal.
 schema;combat_action_rule:
   type: map
@@ -416,9 +449,20 @@ schema;combat_action_rule:
       nullable: false
       range:
         min: 1
-      desc: Restricts the rule to one server. Deprecated for rules that are campaign-wide; the top-level
+      desc: With scope server, the one server counted (use `servers` for several). Deprecated for rules that are campaign-wide; the top-level
         `hardcore.server` wins for the Hardcore medal.
       example: your-instance-name
+    servers:
+      type: seq
+      nullable: false
+      desc: Several servers (or instances) for scope server. Their figures are added together. Overrides
+        `server`.
+      example: '[your-instance-name, your-other-instance]'
+      sequence:
+      - type: str
+        nullable: false
+        desc: One server or instance name.
+        example: your-instance-name
   desc: Rule granting the Combat Action Medal.
 schema;element_schema:
   type: map

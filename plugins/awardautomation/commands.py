@@ -204,9 +204,20 @@ class AwardAutomation(Plugin):
         return str(rule.get('scope', 'campaign')).strip().casefold()
 
     @staticmethod
+    def _rule_server_selectors(rule: dict[str, Any]) -> list[str]:
+        """A rule's `servers` list, else its single `server`."""
+        listed = [str(s).strip() for s in (rule.get('servers') or []) if str(s).strip()]
+        if listed:
+            return listed
+        single = str(rule.get('server') or '').strip()
+        return [single] if single else []
+
+    @staticmethod
     def _scope_cache_key(rule: dict[str, Any]) -> str:
         scope = AwardAutomation._stat_scope(rule)
-        return 'campaign' if scope == 'campaign' else f"server:{rule.get('server', '')}"
+        if scope == 'campaign':
+            return 'campaign'
+        return 'server:' + '|'.join(AwardAutomation._rule_server_selectors(rule))
 
     def hardcore_available(self) -> bool:
         return bool(self.bot.cogs.get('Hardcore') and self.hardcore_rules())
@@ -369,20 +380,17 @@ class AwardAutomation(Plugin):
                                 rule_key, scope,
                             )
                         elif scope == 'server':
-                            selector = rule.get('server')
-                            if not selector:
+                            if not self._rule_server_selectors(rule):
                                 self.log.error(
-                                    "AwardAutomation server-scoped rule '%s' requires server.",
+                                    "AwardAutomation server-scoped rule '%s' requires server or servers.",
                                     rule_key,
                                 )
                             else:
                                 try:
-                                    resolved_name = await self._resolve_campaign_server(
-                                        cursor, selector, rule_key
-                                    )
+                                    resolved = await self._stat_scope_server(cursor, rule_key, rule)
                                     self.log.info(
-                                        "AwardAutomation rule '%s' is limited to server '%s'.",
-                                        rule_key, resolved_name,
+                                        "AwardAutomation rule '%s' is limited to server(s) %s.",
+                                        rule_key, ', '.join(resolved),
                                     )
                                 except RuntimeError as ex:
                                     self.log.error("AwardAutomation rule '%s': %s", rule_key, ex)
@@ -558,7 +566,8 @@ class AwardAutomation(Plugin):
         cursor,
         rule_key: str,
         rule: dict[str, Any],
-    ) -> str | None:
+    ) -> list[str] | None:
+        """The server names a server-scoped rule counts, or None for the whole campaign."""
         scope = self._stat_scope(rule)
         if scope == 'campaign':
             return None
@@ -566,7 +575,15 @@ class AwardAutomation(Plugin):
             raise RuntimeError(
                 f"AwardAutomation rule '{rule_key}' has unsupported scope '{scope}'."
             )
-        return await self._resolve_campaign_server(cursor, rule.get('server'), rule_key)
+        selectors = self._rule_server_selectors(rule)
+        if not selectors:
+            raise RuntimeError(f"AwardAutomation rule '{rule_key}' requires server or servers.")
+        names: list[str] = []
+        for selector in selectors:
+            name = await self._resolve_campaign_server(cursor, selector, rule_key)
+            if name not in names:
+                names.append(name)
+        return names
 
     def _credit_cap(self) -> int | None:
         try:
@@ -738,7 +755,10 @@ class AwardAutomation(Plugin):
         if not campaign:
             return None, None, None
 
-        scope_server = await self._stat_scope_server(cursor, rule_key, rule)
+        scope_servers = await self._stat_scope_server(cursor, rule_key, rule)
+        # One name for labels and the progress key. A single server keeps the
+        # exact key it always had, so existing progress carries over.
+        scope_server = ', '.join(scope_servers) if scope_servers else None
 
         normalized_aircraft = sorted({
             str(value).strip().casefold()
@@ -781,7 +801,7 @@ class AwardAutomation(Plugin):
             JOIN campaigns_servers cs
               ON cs.campaign_id = c.id AND cs.server_name = m.server_name
             WHERE s.player_ucid = %s
-              AND (%s::TEXT IS NULL OR m.server_name = %s)
+              AND (%s::TEXT[] IS NULL OR m.server_name = ANY(%s::TEXT[]))
               AND tsrange(
                     s.hop_on,
                     -- GREATEST: the bot's close_all_statistics can leave hop_off < hop_on,
@@ -797,8 +817,8 @@ class AwardAutomation(Plugin):
             normalized_aircraft,
             campaign['id'],
             ucid,
-            scope_server,
-            scope_server,
+            scope_servers,
+            scope_servers,
         ))
         row = await cursor.fetchone()
         return campaign, CampaignMetrics(

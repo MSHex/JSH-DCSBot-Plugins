@@ -149,12 +149,21 @@ def fields(t: Tasking, pilots: Iterable[Pilot], leads: dict[str, int], markers: 
                       for task in t.taskings]
         out.append((f"Taskings / Winglead {markers['winglead']}", column(lead_lines), False))
 
-    for role in list(t.modules) + SUPPORT_ROLES:
+    # Unused modules are skipped to keep the embed under 25 fields.
+    flown = False
+    for role in t.modules:
         names = [label(p, markers, leads) for p in active if role in p.roles]
-        # Unused modules are skipped to keep the embed under 25 fields;
-        # support roles always show, as on the original board.
-        if names or role in SUPPORT_ROLES:
+        if names:
             out.append((f"{role} ({len(names)})", column(names), True))
+            flown = True
+    if flown:
+        # A blank full-width field ends the aircraft row, so the support roles
+        # always start a row of their own instead of sharing one with a jet.
+        out.append(('\u200b', '\u200b', False))
+    # Support roles always show, as on the original board.
+    for role in SUPPORT_ROLES:
+        names = [label(p, markers, leads) for p in active if role in p.roles]
+        out.append((f"{role} ({len(names)})", column(names), True))
 
     tentative = [p.name for p in active if p.tentative]
     if tentative:

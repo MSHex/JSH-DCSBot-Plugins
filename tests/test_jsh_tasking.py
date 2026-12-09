@@ -89,6 +89,16 @@ class TestEmbed:
         assert 'F-5 (0)' not in f
         assert f['Package Planner (0)'] == 'No signups yet'
 
+    def test_support_roles_start_their_own_row(self):
+        t, pilots = board()
+        flds = model.fields(t, pilots, {}, {}, [])
+        names = [n for n, _, _ in flds]
+        gci = names.index('GCI (1)')
+        assert flds[gci - 1] == ('\u200b', '\u200b', False)     # full-width break before GCI
+        assert names[gci - 2] == 'A-4C (2)'                       # after the last aircraft
+        empty = model.fields(model.Tasking(modules=['F-5']), [], {}, {}, [])
+        assert ('\u200b', '\u200b', False) not in empty         # no aircraft row, no break
+
     def test_missions_and_intel(self):
         t, pilots = board(missions=['Black Horse 02', 'Egypt Went Rogue'])
         f = as_dict(model.fields(t, pilots, {}, {}, [('Intel', 'https://x')]))

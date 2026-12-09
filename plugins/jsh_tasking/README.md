@@ -42,7 +42,8 @@ Markers (`*` tentative, `+` multiple roles, `★` winglead) come from
 | `/tasking details` | admins | Time (`2026-12-15 19:00` UTC), map, mods, host, banner, title |
 | `/tasking choose what:` | admins | Missions, modules or taskings for this tasking (from the yaml lists) |
 | `/tasking marker kind: value:` | admins | Change the tentative / multiple / winglead marker |
-| `/tasking reset` | admins | Run the weekly reset now |
+| `/tasking post here:` | admins | Spawn the menu now without a reset (nothing cleared, sign-ups kept). `here: True` posts in the current channel for testing. The previous menu is removed so only one is live |
+| `/tasking reset` | admins | Run the weekly reset now (clears the channel and sign-ups) |
 | `/tasking ping which:` | admins | Send the ping or reminder now |
 | `/tasking-board add` | admins | Add a persistent message (form) |
 | `/tasking-board edit board_id:` | admins | Rewrite one in place |
@@ -61,6 +62,8 @@ Everything an admin changes is kept until an admin changes it again.
 3. The bot needs, in that channel: View, Send Messages, Embed Links, Manage
    Messages, Read Message History, and Manage Permissions for `read_only`.
 4. Restart. Then `/tasking edit`, `/tasking details`, `/tasking choose`.
+   To try it without touching the real channel, run `/tasking post here: True`
+   in a test channel.
 
 ## Limits
 

@@ -36,6 +36,11 @@ class Tasking(Plugin):
         cid = self.cfg().get('channel')
         return self.bot.get_channel(int(cid)) if cid else None
 
+    def message_channel(self, state: dict) -> Optional[discord.abc.Messageable]:
+        """Where the live tasking message is: the last /tasking post target, else `channel`."""
+        return (self.bot.get_channel(int(state['channel_id'])) if state.get('channel_id') else None) \
+            or self.channel()
+
     def is_admin(self, user: discord.abc.User) -> bool:
         cfg = self.cfg()
         if user.id in {int(x) for x in (cfg.get('admins') or [])}:
@@ -136,7 +141,7 @@ class Tasking(Plugin):
         """Redraw the tasking message after any change."""
         async with self._lock:
             state = await self.state()
-            channel = self.channel()
+            channel = self.message_channel(state)
             if not channel or not state.get('message_id'):
                 return
             try:
@@ -278,7 +283,8 @@ class Tasking(Plugin):
             msg = await channel.send(embed=await self.embed(state), view=view,
                                      allowed_mentions=discord.AllowedMentions.none())
             async with self.apool.connection() as conn:
-                await conn.execute("UPDATE jsh_tasking_state SET message_id=%(m)s WHERE id=1", {'m': msg.id})
+                await conn.execute("UPDATE jsh_tasking_state SET message_id=%(m)s, channel_id=%(c)s WHERE id=1",
+                                   {'m': msg.id, 'c': channel.id})
                 await conn.execute("INSERT INTO jsh_tasking_runs (week, job) VALUES (%(w)s, 'reset') "
                                    "ON CONFLICT DO NOTHING", {'w': week})
             self.bot.add_view(view, message_id=msg.id)
@@ -291,7 +297,7 @@ class Tasking(Plugin):
 
     async def jump(self) -> str:
         state = await self.state()
-        channel = self.channel()
+        channel = self.message_channel(state)
         return (f"https://discord.com/channels/{channel.guild.id}/{channel.id}/{state['message_id']}"
                 if channel and state.get('message_id') else '')
 
@@ -409,6 +415,50 @@ class Tasking(Plugin):
                                {'m': Json({kind: value.strip()[:64]})})
         await self.refresh()
         await interaction.followup.send(f"{kind} marker is now {value}.", ephemeral=True)
+
+    async def post(self, channel) -> discord.Message:
+        """Post the menu without a reset: nothing is cleared, sign-ups are kept,
+        and the previous menu is deleted so only one is live."""
+        async with self._lock:
+            state = await self.state()
+            old = self.message_channel(state)
+            if old and state.get('message_id'):
+                try:
+                    await (await old.fetch_message(state['message_id'])).delete()
+                except (discord.NotFound, discord.Forbidden):
+                    pass
+            async with self.apool.connection() as conn:
+                # Before the first reset there is no week yet; start this one.
+                await conn.execute("UPDATE jsh_tasking_state SET week = COALESCE(week, %(w)s) WHERE id=1",
+                                   {'w': model.week_of(datetime.now(timezone.utc))})
+            state = await self.state()
+            view = await self.view(state)
+            msg = await channel.send(embed=await self.embed(state), view=view,
+                                     allowed_mentions=discord.AllowedMentions.none())
+            async with self.apool.connection() as conn:
+                await conn.execute("UPDATE jsh_tasking_state SET message_id=%(m)s, channel_id=%(c)s WHERE id=1",
+                                   {'m': msg.id, 'c': channel.id})
+            self.bot.add_view(view, message_id=msg.id)
+        return msg
+
+    @tasking.command(name='post', description='Spawn the tasking menu now (no reset; sign-ups kept)')
+    @app_commands.guild_only()
+    @app_commands.describe(here='Post in this channel instead of the tasking channel, e.g. for testing')
+    async def post_cmd(self, interaction: discord.Interaction, here: bool = False):
+        await interaction.response.defer(ephemeral=True)
+        if await self.deny(interaction):
+            return
+        channel = interaction.channel if here else self.channel()
+        if not channel:
+            await interaction.followup.send("Set `channel` in jsh_tasking.yaml or use `here: True`.",
+                                            ephemeral=True)
+            return
+        try:
+            msg = await self.post(channel)
+        except discord.Forbidden:
+            await interaction.followup.send(f"I can't post in {channel.mention}.", ephemeral=True)
+            return
+        await interaction.followup.send(f"Posted: {msg.jump_url}", ephemeral=True)
 
     @tasking.command(name='reset', description='Run the weekly reset now (clears sign-ups and the channel)')
     @app_commands.guild_only()

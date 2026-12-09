@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS jsh_tasking_state (
     body JSONB NOT NULL DEFAULT '{}'::jsonb,
     markers JSONB NOT NULL DEFAULT '{}'::jsonb,
     message_id BIGINT,
+    channel_id BIGINT,
     updated_by BIGINT,
     updated_at TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
 );

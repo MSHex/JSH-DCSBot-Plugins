@@ -724,15 +724,19 @@ class AwardAutomation(Plugin):
                     (MOD(%s, 1000000) * INTERVAL '1 microsecond'),
                 %s
             )
+            RETURNING granted_at
         """, (
             ucid, award['id'], ledger['id'], citation
         ))
+        award_granted_at = (await cursor.fetchone())['granted_at']
+        # award_granted_at identifies the exact logbook row, so a later
+        # /award revoke of it can be matched and its credits taken back.
         await cursor.execute("""
             UPDATE awardautomation_ledger
             SET credited_amount = %s, old_credits = %s, new_credits = %s,
-                granted_at = NOW() AT TIME ZONE 'utc'
+                granted_at = NOW() AT TIME ZONE 'utc', award_granted_at = %s
             WHERE id = %s
-        """, (credited_amount, old_credits, new_credits, ledger['id']))
+        """, (credited_amount, old_credits, new_credits, award_granted_at, ledger['id']))
         await cursor.execute("""
             UPDATE awardautomation_state
             SET state = %s,
@@ -1398,12 +1402,86 @@ class AwardAutomation(Plugin):
         if channel_id:
             channel = self.bot.get_channel(int(channel_id))
             if channel and hasattr(channel, 'send'):
-                await channel.send(embed=embed)
+                # Name the pilot so the post reads as theirs in a public channel.
+                await channel.send(content=member.mention if member else None, embed=embed)
             else:
                 self.log.warning("Award notification channel %s was not found.", channel_id)
 
+    async def reverse_revoked(self, ucid: str | None = None) -> int:
+        """
+        Take back the credits of automatic awards an admin has revoked.
+
+        Logbook's `/award revoke` only deletes the award row. Every ledger row
+        whose logbook award is gone is reversed once: the credits it actually
+        paid come off the pilot's balance in that campaign (never below 0),
+        with a credits_log entry. The cycle stays used, so a revoked medal is
+        not awarded again.
+        """
+        reversed_count = 0
+        touched: set[str] = set()
+        async with self.apool.connection() as conn:
+            async with conn.cursor(row_factory=dict_row) as cursor:
+                await cursor.execute("""
+                    SELECT l.id, l.player_ucid, l.campaign_id, l.credited_amount,
+                           l.rule_key, l.cycle_number, a.name AS award_name
+                    FROM awardautomation_ledger l
+                    JOIN logbook_awards a ON a.id = l.award_id
+                    WHERE l.revoked_at IS NULL
+                      AND l.award_granted_at IS NOT NULL
+                      AND (%s::TEXT IS NULL OR l.player_ucid = %s)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM logbook_pilot_awards p
+                          WHERE p.player_ucid = l.player_ucid
+                            AND p.award_id = l.award_id
+                            AND p.granted_at = l.award_granted_at
+                      )
+                    ORDER BY l.id
+                    FOR UPDATE OF l
+                """, (ucid, ucid))
+                for row in await cursor.fetchall():
+                    await cursor.execute("""
+                        SELECT points FROM credits
+                        WHERE campaign_id = %s AND player_ucid = %s
+                        FOR UPDATE
+                    """, (row['campaign_id'], row['player_ucid']))
+                    current = await cursor.fetchone()
+                    old_points = int(current['points']) if current else 0
+                    taken = min(old_points, int(row['credited_amount']))
+                    if current and taken:
+                        await cursor.execute("""
+                            UPDATE credits SET points = %s
+                            WHERE campaign_id = %s AND player_ucid = %s
+                        """, (old_points - taken, row['campaign_id'], row['player_ucid']))
+                        await cursor.execute("""
+                            INSERT INTO credits_log
+                                (campaign_id, event, player_ucid, old_points, new_points, remark)
+                            VALUES (%s, 'award_revoked', %s, %s, %s, %s)
+                        """, (
+                            row['campaign_id'], row['player_ucid'], old_points, old_points - taken,
+                            f"Award revoked: {row['award_name']} "
+                            f"({row['rule_key']}, cycle {row['cycle_number']})"
+                        ))
+                    await cursor.execute("""
+                        UPDATE awardautomation_ledger
+                        SET revoked_at = NOW() AT TIME ZONE 'utc', revoked_amount = %s
+                        WHERE id = %s
+                    """, (taken, row['id']))
+                    reversed_count += 1
+                    touched.add(row['player_ucid'])
+                    message = (f"{row['award_name']} was revoked from {row['player_ucid']}; "
+                               f"{taken:,} campaign credits taken back.")
+                    self.log.info(message)
+                    await self.bot.audit(message)
+        for player_ucid in touched:
+            await self._sync_online_credits(player_ucid)
+        return reversed_count
+
     async def scan(self, ucid: str | None = None) -> list[ProcessResult]:
         async with self._scan_lock:
+            try:
+                await self.reverse_revoked(ucid)
+            except Exception:
+                self.log.exception("AwardAutomation could not check for revoked awards.")
             try:
                 ucids = [ucid] if ucid else await self._candidate_ucids()
             except Exception:

@@ -1,4 +1,4 @@
-# AwardAutomation 1.9
+# AwardAutomation 1.10
 
 AwardAutomation is a standalone DCSServerBot 3.x plugin. Version 1.6 provides
 the reusable award/credit ledger and automates seven Logbook medals from
@@ -264,6 +264,22 @@ times in schema files` is raised while validating the Cloud plugin's own schema.
 AwardAutomation has its own isolated schema directory and does not load or alter
 Cloud. Check the installed `plugins/cloud/schemas` directory for duplicate or
 stale schema files if that error continues.
+
+## Announcing awards in a channel
+
+Set `notify_channel` to a Discord channel ID (your general chat, say) and
+every automatic award is posted there, mentioning the pilot. `notify_pilot`
+controls the DM separately.
+
+## Revoking an automatic award (1.10)
+
+Logbook's `/award revoke` deletes the award; on its next scan (within
+`scan_interval_minutes`) AwardAutomation sees that the award it granted is
+gone and takes back the credits it paid, never below 0, with a
+`credits_log` entry (`award_revoked`) and an audit message. The medal is not
+awarded again for that milestone. Revoking an award that was granted by hand
+changes no credits. Awards revoked before 1.10 are recorded as revoked
+without any deduction.
 
 ## Server and instance names (1.9)
 

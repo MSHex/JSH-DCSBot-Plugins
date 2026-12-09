@@ -1,0 +1,40 @@
+# Copy to <bot>/config/plugins/jsh_tasking.yaml on the MASTER node.
+#
+# A weekly tasking board in its own read-only channel. Every Monday (reset)
+# the channel is cleared, the persistent boards are reposted and the tasking
+# is posted again with LAST WEEK'S BRIEFING carried over and sign-ups empty.
+# Only `admins` can change the briefing (/tasking edit, /tasking details,
+# /tasking choose). All times are UTC.
+
+DEFAULT:
+  enabled: true
+  channel: 1234567890123456789        # the dedicated tasking channel
+  read_only: true                     # deny @everyone Send Messages on every reset
+  pilot_roles: [1234567890123456789]  # role ID(s) pinged on Monday and by /tasking post mention:True
+  admins: []                          # Discord user IDs allowed to edit, e.g. [123456789012345678]
+  admin_roles: [DCS Admin]            # role names that may edit too
+  title: Weekly Tasking
+  colour: 3447003                     # embed colour as an integer (0x3498DB)
+
+  reset: MON 00:00                    # clear sign-ups and the channel, repost
+  ping: MON 19:00                     # @pilot_roles
+  reminder: THU 19:00                 # @ everyone signed up or tentative
+  grace_hours: 6                      # a ping missed by more than this is skipped
+  keep_weeks: 8                       # sign-up history kept in the database
+
+  # Shown in the embed: tentative, multiple roles, winglead. Emoji work too,
+  # e.g. "<:hourglass:123...>". /tasking marker changes them without a restart.
+  markers:
+    tentative: "*"
+    multiple: "+"
+    winglead: "★"
+
+  intel_channel: 1234567890123456789  # linked as a button and in the embed
+  intel_links:
+    - label: Egypt Went Rogue Intel
+      url: https://example.com/intel
+
+  # What /tasking choose offers. Pick per week; the choice carries over.
+  missions: [Black Horse 02, Egypt Went Rogue]
+  modules: [A-4C, F-4E Pilot, F-4E RIO, F-5, F-100D, Mirage F1CE]   # max 25
+  taskings: [SEAD, DEAD, CAP, Strike, CAS, Escort, Recon, LOGI, CSAR, AAR]

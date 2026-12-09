@@ -6,6 +6,11 @@ Last updated 2026-12-04.
 
 ## Waiting on the server (no code needed)
 
+- [ ] **jsh_tasking 1.0 first run.** Needs an empty dedicated channel (first
+  start clears it), `admins` and `pilot_roles` filled in, and Manage Permissions
+  for `read_only`. Check: buttons still answer after a bot restart; the
+  Monday 19:00Z ping and Thursday reminder fire once each.
+
 - [ ] **Release notes for the merges since v0.20.0** (#64–#73: jsh_logistics,
   jsh_credits streaks, rank-up cards, jsh_airport timeouts, battlegroundbridge
   1.9–1.13). Tag and release by hand.

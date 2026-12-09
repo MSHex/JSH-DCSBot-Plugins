@@ -16,6 +16,7 @@ written for the JSH servers and used in production there.
 | [`battlegroundbridge`](plugins/battlegroundbridge/) | Bridges DCS F10 marker intel and Common-layer mission drawings into [DCSBattleground](https://github.com/Frigondin/DCSBattleground). Marker-created reports keep website-added notes and screenshots. |
 | [`jsh_cq`](plugins/jsh_cq/) | Carrier qualification from greenieboard's traps — 4 day traps, then 2 night, in 90 days — written into logbook's qualifications and ribbons. |
 | [`jsh_awards`](plugins/jsh_awards/) | Monthly awards board on the 1st: credits earned, CSAR rescues, flight hours, and K/D air-to-air and air-to-ground. |
+| [`jsh_tasking`](plugins/jsh_tasking/) | Weekly tasking board in a read-only channel: briefing carried over week to week, sign-ups by module or support role, DCS tasking and winglead, persistent messages, Monday ping and Thursday reminder. |
 | [`jsh_doctor`](plugins/jsh_doctor/) | `/jsh doctor` — checks for the setup mistakes that fail silently: misnamed config sections, the Foothold config file name, `RankingSystem`, role order, broken sessions. |
 | [`jsh_logistics`](plugins/jsh_logistics/) | Server credits for logistics pilots: per Foothold delivery (zone capture, upgrade, resupply, troops, warehouse, CTLD builds) and per minute flown in a logistics aircraft, priced per instance. |
 

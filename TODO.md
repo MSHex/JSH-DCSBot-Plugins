@@ -11,6 +11,12 @@ Last updated 2026-12-04.
   for `read_only`. Check: buttons still answer after a bot restart; the
   Monday 19:00Z ping and Thursday reminder fire once each.
 
+- [ ] **jsh_tasking 1.2 on the server.** Check against a real Discord: the
+  Friday/Sunday posts' `discord_event` times (and that a recurring event's
+  start really moves on after an occurrence), the two-step Submit flow, and
+  that the 1.1 message is redrawn with the new buttons after the upgrade.
+  `tests/tasking_e2e_check.py` covers all of it with stubs only.
+
 - [ ] **Release notes for the merges since v0.20.0** (#64–#73: jsh_logistics,
   jsh_credits streaks, rank-up cards, jsh_airport timeouts, battlegroundbridge
   1.9–1.13). Tag and release by hand.

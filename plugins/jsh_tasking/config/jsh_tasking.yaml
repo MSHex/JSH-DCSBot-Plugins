@@ -1,8 +1,9 @@
 # Copy to <bot>/config/plugins/jsh_tasking.yaml on the MASTER node.
 #
 # A weekly tasking board in its own read-only channel. Every Monday (reset)
-# the channel is cleared, the persistent boards are reposted and the tasking
-# is posted again with LAST WEEK'S BRIEFING carried over and sign-ups empty.
+# the channel is cleared, the persistent boards are reposted and one tasking
+# per event is posted again with LAST WEEK'S BRIEFING carried over and
+# sign-ups empty.
 # Only `admins` can change the briefing (/tasking edit, /tasking details,
 # /tasking choose). All times are UTC.
 
@@ -18,14 +19,14 @@ DEFAULT:
 
   reset: MON 00:00                    # clear sign-ups and the channel, repost
   ping: MON 19:00                     # @pilot_roles
-  reminder: THU 19:00                 # @ everyone signed up or tentative
+  reminder: THU 19:00                 # @ everyone signed up or unsure, every event
   grace_hours: 6                      # a ping missed by more than this is skipped
   keep_weeks: 8                       # sign-up history kept in the database
 
-  # Shown in the embed: tentative, multiple roles, winglead. Emoji work too,
+  # Shown in the embed: unsure, multiple roles, winglead. Emoji work too,
   # e.g. "<:hourglass:123...>". /tasking marker changes them without a restart.
   markers:
-    tentative: "*"
+    unsure: "*"
     multiple: "+"
     winglead: "★"
 
@@ -36,5 +37,20 @@ DEFAULT:
 
   # What /tasking choose offers. Pick per week; the choice carries over.
   missions: [Black Horse 02, Egypt Went Rogue]
-  modules: [A-4C, F-4E Pilot, F-4E RIO, F-5, F-100D, Mirage F1CE]   # max 25
+  fixed_wing: [A-10C II, AJS-37, AV-8B, F-4E Pilot, F-4E RIO, F-5E, F-14 Pilot, F-14 RIO,
+               F-15C, F-15E, F-16C, F/A-18C, JF-17, M-2000C, MiG-29, Mirage F1]   # max 25
+  rotary_wing: [AH-64D CPG, AH-64D Pilot, CH-47F, Ka-50, Mi-24P, OH-58D, UH-1H]    # max 25
   taskings: [SEAD, DEAD, CAP, Strike, CAS, Escort, Recon, LOGI, CSAR, AAR]
+
+  # One post per event, each with its own briefing, aircraft, taskings and
+  # sign-ups. `key` is permanent (sign-ups are stored under it). With
+  # `discord_event` (right-click the event > Copy Event ID) the post shows
+  # that event's start, and a recurring event's next one, with a link.
+  # Leave `events` out for a single post.
+  events:
+    - key: friday
+      title: Friday Op
+      discord_event: 1234567890123456789
+    - key: sunday
+      title: Sunday Op
+      discord_event: 1234567890123456789

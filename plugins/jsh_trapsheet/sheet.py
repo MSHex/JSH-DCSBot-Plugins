@@ -324,7 +324,11 @@ def details_of(comment: str) -> str:
         return ''
     m = _DETAILS.search(comment)
     text = m.group(1) if m else comment
-    return ' '.join(re.sub(r'WIRE#\s*\d', ' ', text).split())
+    words = re.sub(r'WIRE#\s*\d', ' ', text).split()
+    # The ball call ([BC]) is graded by MOOSE AIRBOSS's radio flow, which we
+    # do not run: on a plain Super Carrier deck it is always "ignored", so it
+    # says nothing about the pass. Left out of the sheet entirely.
+    return ' '.join(w for w in words if not _BALL_CALL.match(w))
 
 
 def clock_text(seconds) -> Optional[str]:
@@ -334,6 +338,8 @@ def clock_text(seconds) -> Optional[str]:
     s = int(seconds) % 86400
     return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}"
 
+
+_BALL_CALL = re.compile(r'^[\[(_]?BC[\])_]?$')
 
 _INTENSITY = ((r'\((.*?)\)', ' (a little)'),
               (r'_(.*?)_', ' (a lot!)'),
@@ -394,6 +400,8 @@ def decode(details: str, errors: dict, marks: dict) -> list:
         return s, None
 
     for token in details.replace('/', '').split():
+        if _BALL_CALL.match(token):
+            continue                    # see details_of: no ball call without AIRBOSS
         parts = []
         rest = token
         for pattern, label in _INTENSITY:

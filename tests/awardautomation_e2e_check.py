@@ -320,6 +320,26 @@ async def main():
     await p.scan()
     check((awards('ace'), awards('trucker'), credits('ace')) == before, 'second scan pays nothing again')
 
+    # 1c. An admin revokes the Air Force Cross with /award revoke (Logbook
+    #     deletes the newest logbook row for that award): its credits go back.
+    before = credits('ace')
+    psql("""DELETE FROM logbook_pilot_awards WHERE player_ucid = 'ace' AND award_id = 12
+            AND granted_at = (SELECT max(granted_at) FROM logbook_pilot_awards
+                              WHERE player_ucid = 'ace' AND award_id = 12);""")
+    await p.scan()
+    check(credits('ace') == before - 4500, f"revoking the Air Force Cross takes its 4500 back ({before} -> {credits('ace')})")
+    check('12' not in awards('ace'), f"...and does not award it again (got {awards('ace')})")
+    await p.scan()
+    check(credits('ace') == before - 4500, 'a second scan takes nothing more')
+    log = psql("SELECT event, old_points - new_points FROM credits_log WHERE player_ucid='ace' AND event='award_revoked';").split()
+    check(log == ['award_revoked|4500'], f"credits_log records the reversal ({log})")
+    psql("UPDATE credits SET points = 100 WHERE player_ucid = 'trucker';")
+    psql("""DELETE FROM logbook_pilot_awards WHERE player_ucid = 'trucker' AND award_id = 14
+            AND granted_at = (SELECT max(granted_at) FROM logbook_pilot_awards
+                              WHERE player_ucid = 'trucker' AND award_id = 14);""")
+    await p.scan()
+    check(credits('trucker') == 0, f"a revoke never leaves a negative balance (got {credits('trucker')})")
+
     # 2. One session with hop_off < hop_on (the bot's close_all_statistics bug).
     def s2():
         s1()

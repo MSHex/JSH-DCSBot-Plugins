@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS awardautomation_ledger (
     old_credits INTEGER NOT NULL,
     new_credits INTEGER NOT NULL,
     granted_at TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc'),
+    award_granted_at TIMESTAMP,                     -- the logbook_pilot_awards row it created
+    revoked_at TIMESTAMP,                           -- set when that row was revoked
+    revoked_amount INTEGER NOT NULL DEFAULT 0,      -- credits taken back
     UNIQUE (player_ucid, rule_key, cycle_number),
     FOREIGN KEY (player_ucid) REFERENCES players (ucid) ON UPDATE CASCADE ON DELETE CASCADE,
     FOREIGN KEY (award_id) REFERENCES logbook_awards (id) ON DELETE CASCADE,

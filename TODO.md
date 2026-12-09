@@ -7,7 +7,7 @@ Last updated 2026-12-04.
 ## Waiting on the server (no code needed)
 
 - [ ] **jsh_tasking 1.0 first run.** Needs an empty dedicated channel (first
-  start clears it), `admins` and `pilot_role` filled in, and Manage Permissions
+  start clears it), `admins` and `pilot_roles` filled in, and Manage Permissions
   for `read_only`. Check: buttons still answer after a bot restart; the
   Monday 19:00Z ping and Thursday reminder fire once each.
 

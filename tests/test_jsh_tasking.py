@@ -114,3 +114,16 @@ class TestEmbed:
 
     def test_parse_when(self):
         assert model.parse_when('2026-12-15 19:00') == int(datetime(2026, 12, 15, 19, tzinfo=UTC).timestamp())
+
+
+class TestRoleMentions:
+    def test_mentions_ids_and_mix(self):
+        assert model.role_ids('<@&111111111111111111> <@&222222222222222222>') == [111111111111111111, 222222222222222222]
+        assert model.role_ids('111111111111111111, 333333333333333333 <@&111111111111111111>') == \
+            [111111111111111111, 333333333333333333]
+
+    def test_nothing_usable(self):
+        assert model.role_ids('') == [] and model.role_ids(None) == [] and model.role_ids('@Pilots 42') == []
+
+    def test_render(self):
+        assert model.role_mentions([1, 2]) == '<@&1> <@&2>'

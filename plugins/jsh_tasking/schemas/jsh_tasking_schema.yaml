@@ -22,11 +22,16 @@ mapping:
         nullable: false
         desc: Deny @everyone Send Messages in the channel on each reset (needs Manage Permissions).
         example: "true"
-      pilot_role:
-        type: int
+      pilot_roles:
+        type: seq
         nullable: false
-        desc: Role pinged by the Monday ping.
-        example: "1234567890123456789"
+        desc: Role IDs pinged by the Monday ping and by /tasking post mention:True. One or more.
+        example: "[1234567890123456789, 2345678901234567890]"
+        sequence:
+          - type: int
+            nullable: false
+            desc: A Discord role ID.
+            example: "1234567890123456789"
       admins:
         type: seq
         nullable: false

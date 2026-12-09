@@ -177,6 +177,22 @@ def embed_size(title: str, desc: str, flds: list[tuple[str, str, bool]]) -> int:
     return len(title) + len(desc) + sum(len(n) + len(v) for n, v, _ in flds)
 
 
+def role_ids(text: Optional[str]) -> list[int]:
+    """Role IDs from what a user types: '<@&123…> <@&456…>', '123…, 456…', or a mix.
+    Order kept, duplicates dropped."""
+    import re
+    out = []
+    for m in re.finditer(r'<@&(\d{15,20})>|\b(\d{15,20})\b', text or ''):
+        rid = int(m.group(1) or m.group(2))
+        if rid not in out:
+            out.append(rid)
+    return out
+
+
+def role_mentions(ids: Iterable[int]) -> str:
+    return ' '.join(f"<@&{int(i)}>" for i in ids)
+
+
 def parse_when(text: str) -> int:
     """'2026-12-15 19:00' (UTC) -> unix seconds."""
     dt = datetime.strptime(text.strip(), '%Y-%m-%d %H:%M').replace(tzinfo=timezone.utc)

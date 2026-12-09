@@ -301,13 +301,19 @@ class Tasking(Plugin):
         return (f"https://discord.com/channels/{channel.guild.id}/{channel.id}/{state['message_id']}"
                 if channel and state.get('message_id') else '')
 
-    async def ping(self) -> None:
-        channel, role = self.channel(), self.cfg().get('pilot_role')
-        if not channel:
+    def pilot_roles(self) -> list[int]:
+        return [int(r) for r in (self.cfg().get('pilot_roles') or [])]
+
+    async def ping(self, roles: Optional[list[int]] = None, channel=None) -> None:
+        state = await self.state()
+        channel = channel or self.message_channel(state)
+        roles = self.pilot_roles() if roles is None else roles
+        if not channel or not roles:
             return
-        mention = f"<@&{int(role)}> " if role else ''
-        await channel.send(f"{mention}This week's tasking is up — sign up here: {await self.jump()}",
-                           allowed_mentions=discord.AllowedMentions(roles=True, users=False, everyone=False))
+        await channel.send(f"{model.role_mentions(roles)} This week's tasking is up — sign up here: "
+                           f"{await self.jump()}",
+                           allowed_mentions=discord.AllowedMentions(
+                               roles=[discord.Object(r) for r in roles], users=False, everyone=False))
 
     async def remind(self) -> None:
         channel = self.channel()
@@ -443,8 +449,11 @@ class Tasking(Plugin):
 
     @tasking.command(name='post', description='Spawn the tasking menu now (no reset; sign-ups kept)')
     @app_commands.guild_only()
-    @app_commands.describe(here='Post in this channel instead of the tasking channel, e.g. for testing')
-    async def post_cmd(self, interaction: discord.Interaction, here: bool = False):
+    @app_commands.describe(here='Post in this channel instead of the tasking channel, e.g. for testing',
+                           mention='Ping roles with the post (default: no)',
+                           roles='Roles to ping, e.g. @Pilots @Hexe or their IDs. Default: pilot_roles from the yaml')
+    async def post_cmd(self, interaction: discord.Interaction, here: bool = False, mention: bool = False,
+                       roles: Optional[str] = None):
         await interaction.response.defer(ephemeral=True)
         if await self.deny(interaction):
             return
@@ -453,12 +462,21 @@ class Tasking(Plugin):
             await interaction.followup.send("Set `channel` in jsh_tasking.yaml or use `here: True`.",
                                             ephemeral=True)
             return
+        wanted = model.role_ids(roles) if roles else self.pilot_roles()
+        if mention and not wanted:
+            await interaction.followup.send("No roles to mention: pass `roles` or set `pilot_roles` in the yaml.",
+                                            ephemeral=True)
+            return
         try:
             msg = await self.post(channel)
+            if mention:
+                await self.ping(wanted, channel)
         except discord.Forbidden:
             await interaction.followup.send(f"I can't post in {channel.mention}.", ephemeral=True)
             return
-        await interaction.followup.send(f"Posted: {msg.jump_url}", ephemeral=True)
+        await interaction.followup.send(f"Posted: {msg.jump_url}"
+                                        + (f" — pinged {model.role_mentions(wanted)}" if mention else
+                                           " — no one pinged"), ephemeral=True)
 
     @tasking.command(name='reset', description='Run the weekly reset now (clears sign-ups and the channel)')
     @app_commands.guild_only()
@@ -472,11 +490,13 @@ class Tasking(Plugin):
 
     @tasking.command(name='ping', description='Send the Monday ping or Thursday reminder now')
     @app_commands.guild_only()
-    async def ping_cmd(self, interaction: discord.Interaction, which: Literal['ping', 'reminder']):
+    @app_commands.describe(roles='For the ping: roles to mention instead of pilot_roles, e.g. @Pilots @Hexe')
+    async def ping_cmd(self, interaction: discord.Interaction, which: Literal['ping', 'reminder'],
+                       roles: Optional[str] = None):
         await interaction.response.defer(ephemeral=True)
         if await self.deny(interaction):
             return
-        await (self.ping() if which == 'ping' else self.remind())
+        await (self.ping(model.role_ids(roles) if roles else None) if which == 'ping' else self.remind())
         await interaction.followup.send("Sent.", ephemeral=True)
 
     # ---- persistent boards

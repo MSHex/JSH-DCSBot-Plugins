@@ -10,7 +10,7 @@ extra messages, and scheduled pings. Runs on the **master** node only.
 | When | What |
 | --- | --- |
 | `reset` (MON 00:00) | Channel is cleared (pinned messages kept), made read-only, the persistent boards are reposted, then the tasking. **The briefing, missions, modules and taskings carry over**; sign-ups start empty. |
-| `ping` (MON 19:00) | `@pilot_role` with a link to the tasking. |
+| `ping` (MON 19:00) | Every role in `pilot_roles`, with a link to the tasking. |
 | `reminder` (THU 19:00) | Mentions everyone signed up or tentative. |
 
 A reset missed while the bot was down runs as soon as it is back. A ping or
@@ -42,9 +42,9 @@ Markers (`*` tentative, `+` multiple roles, `★` winglead) come from
 | `/tasking details` | admins | Time (`2026-12-15 19:00` UTC), map, mods, host, banner, title |
 | `/tasking choose what:` | admins | Missions, modules or taskings for this tasking (from the yaml lists) |
 | `/tasking marker kind: value:` | admins | Change the tentative / multiple / winglead marker |
-| `/tasking post here:` | admins | Spawn the menu now without a reset (nothing cleared, sign-ups kept). `here: True` posts in the current channel for testing. The previous menu is removed so only one is live |
+| `/tasking post here: mention: roles:` | admins | Spawn the menu now without a reset (nothing cleared, sign-ups kept). `here: True` posts in the current channel. `mention` (default **False**) pings `roles` — one or more, typed as `@Pilots @Hexe` or IDs — or `pilot_roles` if left empty. The previous menu is removed so only one is live |
 | `/tasking reset` | admins | Run the weekly reset now (clears the channel and sign-ups) |
-| `/tasking ping which:` | admins | Send the ping or reminder now |
+| `/tasking ping which: roles:` | admins | Send the ping or reminder now; `roles` overrides `pilot_roles` for the ping |
 | `/tasking-board add` | admins | Add a persistent message (form) |
 | `/tasking-board edit board_id:` | admins | Rewrite one in place |
 | `/tasking-board remove board_id:` | admins | Delete one |
@@ -58,12 +58,12 @@ Everything an admin changes is kept until an admin changes it again.
 1. Copy `plugins/jsh_tasking` into the bot's `plugins/` and add `jsh_tasking`
    to `opt_plugins` in `main.yaml`.
 2. Copy `config/jsh_tasking.yaml` to `config/plugins/` on the master node and
-   fill in `channel`, `pilot_role`, `intel_channel`, `admins`.
+   fill in `channel`, `pilot_roles`, `intel_channel`, `admins`.
 3. The bot needs, in that channel: View, Send Messages, Embed Links, Manage
    Messages, Read Message History, and Manage Permissions for `read_only`.
 4. Restart. Then `/tasking edit`, `/tasking details`, `/tasking choose`.
-   To try it without touching the real channel, run `/tasking post here: True`
-   in a test channel.
+   To try it without touching the real channel or pinging anyone, run
+   `/tasking post here: True` in a test channel (`mention` defaults to False).
 
 ## Limits
 

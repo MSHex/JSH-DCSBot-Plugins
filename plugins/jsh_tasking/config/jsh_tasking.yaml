@@ -10,14 +10,14 @@ DEFAULT:
   enabled: true
   channel: 1234567890123456789        # the dedicated tasking channel
   read_only: true                     # deny @everyone Send Messages on every reset
-  pilot_role: 1234567890123456789     # role pinged on Monday
+  pilot_roles: [1234567890123456789]  # role ID(s) pinged on Monday and by /tasking post mention:True
   admins: []                          # Discord user IDs allowed to edit, e.g. [123456789012345678]
   admin_roles: [DCS Admin]            # role names that may edit too
   title: Weekly Tasking
   colour: 3447003                     # embed colour as an integer (0x3498DB)
 
   reset: MON 00:00                    # clear sign-ups and the channel, repost
-  ping: MON 19:00                     # @pilot_role
+  ping: MON 19:00                     # @pilot_roles
   reminder: THU 19:00                 # @ everyone signed up or tentative
   grace_hours: 6                      # a ping missed by more than this is skipped
   keep_weeks: 8                       # sign-up history kept in the database

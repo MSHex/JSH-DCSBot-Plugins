@@ -34,6 +34,9 @@ STAT_RULE_KEYS = (
     "combat_action",
 )
 RECURRING_STAT_RULE_KEYS = ("airmans_medal", "combat_action")
+#: Rules that award again unless `repeat: false`; every other rule awards once
+#: unless `repeat: true`.
+REPEAT_BY_DEFAULT = ("airmans_medal", "combat_action", "combat_readiness")
 DEFAULT_AWARD_IDS = {
     RULE_KEY: 26,
     "air_force_cross": 12,
@@ -143,6 +146,17 @@ class AwardAutomation(Plugin):
     async def cog_unload(self) -> None:
         await utils.safe_cancel(self.reconcile)
         await super().cog_unload()
+
+    @staticmethod
+    def repeats(rule_key: str, rule: dict[str, Any]) -> bool:
+        """
+        The rule's `repeat`: true awards the medal again at every further
+        milestone, false awards it once per pilot. Unset keeps each rule's
+        long-standing behaviour.
+        """
+        if 'repeat' in (rule or {}):
+            return bool(rule['repeat'])
+        return rule_key in REPEAT_BY_DEFAULT
 
     def combat_config(self) -> dict[str, Any]:
         return self.get_config().get('rules', {}).get(RULE_KEY, {})
@@ -924,11 +938,19 @@ class AwardAutomation(Plugin):
         completed: int,
         milestone_hours: int,
         metric_name: str,
+        unit: str = 'hours',
     ) -> list[ProcessResult]:
         snapshot = QualificationSnapshot(False, False)
         state_key = scoped_rule_state_key(rule_key, campaign['id'], scope_server)
         newly_registered, state_row = await self._state_for_rule(cursor, ucid, state_key)
         next_cycle = int(state_row['cycle_number'])
+        if not self.repeats(rule_key, rule):
+            completed = min(completed, 1)             # repeat: false -- the first milestone only
+        if (CycleState(state_row['state']) == CycleState.AWARDED_LOCKED
+                and state_row['last_awarded_at'] is None):
+            # A one-time rule's first-scan baseline, now switched to repeat:
+            # baseline it again here rather than pay out past milestones.
+            newly_registered = True
         baseline_cycle, award_cycles = recurring_milestone_plan(
             completed,
             next_cycle,
@@ -978,9 +1000,9 @@ class AwardAutomation(Plugin):
                 rule,
                 (
                     f"Automatically awarded for reaching {threshold_hours:,} {metric_name} "
-                    f"hours across {scope_label} (milestone {cycle_number})."
+                    f"{unit} across {scope_label} (milestone {cycle_number})."
                 ),
-                f"reached {threshold_hours:,} {metric_name} hours across {scope_label}.",
+                f"reached {threshold_hours:,} {metric_name} {unit} across {scope_label}.",
                 campaign=campaign,
                 state_after=CycleState.COLLECTING,
                 cycle_after=cycle_number + 1,
@@ -1048,7 +1070,25 @@ class AwardAutomation(Plugin):
                         ))
                         continue
 
-                    if rule_key == 'air_force_cross':
+                    if rule_key == 'air_force_cross' and self.repeats(rule_key, rule):
+                        minimum_hours = int(rule.get('minimum_flight_hours', 1000))
+                        kd_ratio_over = float(rule.get('kd_ratio_over', 50))
+                        # Every further `minimum_flight_hours`, while the K/D holds.
+                        above = kill_death_ratio(metrics.kills, metrics.deaths) > kd_ratio_over
+                        results.extend(await self._process_recurring_stat_rule(
+                            cursor, ucid, rule_key, rule, campaign, scope_server,
+                            completed_milestones(metrics.flight_seconds, minimum_hours * 3600) if above else 0,
+                            minimum_hours, 'flight', f'hours with a K/D over {kd_ratio_over:g}',
+                        ))
+                    elif rule_key == 'aerial_achievement' and self.repeats(rule_key, rule):
+                        required_kills = int(rule.get('air_kills', 50))
+                        # Every further `air_kills` air-to-air kills.
+                        results.extend(await self._process_recurring_stat_rule(
+                            cursor, ucid, rule_key, rule, campaign, scope_server,
+                            completed_milestones(metrics.air_kills, required_kills),
+                            required_kills, 'air-to-air', 'kills',
+                        ))
+                    elif rule_key == 'air_force_cross':
                         minimum_hours = int(rule.get('minimum_flight_hours', 1000))
                         kd_ratio_over = float(rule.get('kd_ratio_over', 50))
                         scope_label = (
@@ -1166,7 +1206,7 @@ class AwardAutomation(Plugin):
                 newly_registered = bool(await cursor.fetchone())
 
                 await cursor.execute("""
-                    SELECT state, cycle_number
+                    SELECT state, cycle_number, last_awarded_at
                     FROM awardautomation_state
                     WHERE player_ucid = %s AND rule_key = %s
                     FOR UPDATE
@@ -1180,6 +1220,9 @@ class AwardAutomation(Plugin):
                     newly_registered=newly_registered,
                     bootstrap_existing=bool(config.get('bootstrap_existing', False)),
                 )
+                if (action == CycleAction.RESET and state_row['last_awarded_at'] is not None
+                        and not self.repeats(RULE_KEY, self.combat_config())):
+                    action = CycleAction.NONE      # repeat: false -- awarded once, stays awarded
 
                 if action == CycleAction.BASELINE_LOCK:
                     await cursor.execute("""
@@ -1294,7 +1337,9 @@ class AwardAutomation(Plugin):
                         required_sessions=required_sessions,
                         newly_registered=newly_registered,
                         bootstrap_existing=bootstrap_existing,
-                        previously_awarded=state_row['last_awarded_at'] is not None,
+                        # repeat: true -- once the streak breaks, a new one can earn it again.
+                        previously_awarded=(state_row['last_awarded_at'] is not None
+                                            and not self.repeats(rule_key, rule)),
                     )
                     if action == CycleAction.NONE:
                         continue

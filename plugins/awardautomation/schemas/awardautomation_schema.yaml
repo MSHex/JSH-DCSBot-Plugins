@@ -58,6 +58,11 @@ schema;combat_readiness_rule:
       nullable: false
       desc: Whether Combat Readiness is granted automatically.
       example: 'true'
+    repeat:
+      type: bool
+      nullable: false
+      desc: Award again each time both qualifications lapse and are earned again. false awards it once per pilot.
+      example: 'true'
     award_id:
       type: int
       nullable: false
@@ -118,6 +123,11 @@ schema;hardcore_rule:
       nullable: false
       desc: Whether the Hardcore medal is granted automatically.
       example: 'true'
+    repeat:
+      type: bool
+      nullable: false
+      desc: Award again for every new qualifying streak after the previous one broke. false (default) awards it once per pilot.
+      example: 'false'
     award_id:
       type: int
       nullable: false
@@ -172,6 +182,11 @@ schema;air_force_cross_rule:
       nullable: false
       desc: Whether the Air Force Cross is granted automatically.
       example: 'true'
+    repeat:
+      type: bool
+      nullable: false
+      desc: Award again for every further minimum_flight_hours while the K/D stays above kd_ratio_over. false (default) awards it once.
+      example: 'false'
     award_id:
       type: int
       nullable: false
@@ -252,6 +267,11 @@ schema;airmans_medal_rule:
       nullable: false
       desc: Whether the Airman's Medal is granted automatically.
       example: 'true'
+    repeat:
+      type: bool
+      nullable: false
+      desc: Award for every hours_per_award (default). false awards only the first one.
+      example: 'true'
     award_id:
       type: int
       nullable: false
@@ -327,6 +347,11 @@ schema;aerial_achievement_rule:
       nullable: false
       desc: Whether the Aerial Achievement Medal is granted automatically.
       example: 'true'
+    repeat:
+      type: bool
+      nullable: false
+      desc: Award again for every further air_kills air-to-air kills. false (default) awards it once.
+      example: 'false'
     award_id:
       type: int
       nullable: false
@@ -399,6 +424,11 @@ schema;combat_action_rule:
       type: bool
       nullable: false
       desc: Whether the Combat Action Medal is granted automatically.
+      example: 'true'
+    repeat:
+      type: bool
+      nullable: false
+      desc: Award for every hours_per_award (default). false awards only the first one.
       example: 'true'
     award_id:
       type: int

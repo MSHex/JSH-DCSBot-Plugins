@@ -1,4 +1,4 @@
-# AwardAutomation 1.10
+# AwardAutomation 1.11
 
 AwardAutomation is a standalone DCSServerBot 3.x plugin. Version 1.6 provides
 the reusable award/credit ledger and automates seven Logbook medals from
@@ -264,6 +264,24 @@ times in schema files` is raised while validating the Cloud plugin's own schema.
 AwardAutomation has its own isolated schema directory and does not load or alter
 Cloud. Check the installed `plugins/cloud/schemas` directory for duplicate or
 stale schema files if that error continues.
+
+## Repeatable or one-time: `repeat` (1.11)
+
+Every rule takes `repeat: true` or `repeat: false`. Leave it out and each rule
+behaves as it always has.
+
+| Rule | `repeat: true` | `repeat: false` | Default |
+| --- | --- | --- | --- |
+| `combat_readiness` | again after both qualifications lapse and are re-earned | once | true |
+| `air_force_cross` | every further `minimum_flight_hours` while K/D stays above `kd_ratio_over` | once | false |
+| `airmans_medal` | every `hours_per_award` | first `hours_per_award` only | true |
+| `aerial_achievement` | every further `air_kills` | once | false |
+| `combat_action` | every `hours_per_award` | first `hours_per_award` only | true |
+| `air_achievement`, `air_commendation` | again for each new streak after one breaks | once | false |
+
+Switching a rule never pays twice for a milestone already paid, and turning
+`repeat` on for a one-time rule does not pay out past milestones for pilots
+locked at their first scan.
 
 ## Announcing awards in a channel
 

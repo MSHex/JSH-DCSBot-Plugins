@@ -431,6 +431,59 @@ async def main():
     two8 = config(); two8['hardcore'] = {'servers': ['JSH Dedicated Campaign', 'Foothold Alpha']}
     await scenario('8. instance missing from the instances table', s8, two8, e8, hardcore=True, live_instances=live_bot)
 
+    # 9. repeat: true / false per rule.
+    def s9():
+        instances_ok()
+        pilot('killer'); pilot('hauler'); pilot('pro')
+        flight('killer', 'Campaign NA', 5, air_kills=110)
+        flight('hauler', 'Campaign NA', 320, slot='CH-47Fbl1')
+        psql("INSERT INTO logbook_pilot_qualifications (player_ucid, qualification_id) VALUES ('pro',15),('pro',16);")
+
+    def rcfg(**rules):
+        c = config()
+        for key, value in rules.items():
+            c['rules'][key]['repeat'] = value
+        c['rules']['aerial_achievement'].update(scope='campaign')
+        return c
+
+    def e9(p, r):
+        check(awards('killer').count('17') == 2, f"aerial_achievement repeat: 110 air kills = 2 medals (got {awards('killer')})")
+        check(awards('hauler').count('14') == 1, f"airmans_medal repeat false: 320 cargo hours = 1 medal (got {awards('hauler')})")
+    p9, _ = await scenario('9. repeat: true on aerial_achievement, false on airmans_medal', s9,
+                           rcfg(aerial_achievement=True, airmans_medal=False, combat_readiness=False), e9)
+    psql("DELETE FROM logbook_pilot_qualifications WHERE player_ucid='pro';")
+    await p9.scan()
+    psql("INSERT INTO logbook_pilot_qualifications (player_ucid, qualification_id) VALUES ('pro',15),('pro',16);")
+    await p9.scan()
+    check(awards('pro').count('26') == 1, f"combat_readiness repeat false: lapsing and requalifying pays nothing more (got {awards('pro')})")
+
+    def e9b(p, r):
+        check(awards('killer').count('17') == 1, f"aerial_achievement default (once): 1 medal (got {awards('killer')})")
+        check(awards('hauler').count('14') == 2, f"airmans_medal default (repeat): 2 medals (got {awards('hauler')})")
+    p9b, _ = await scenario('9b. defaults unchanged', s9, rcfg(), e9b)
+    psql("DELETE FROM logbook_pilot_qualifications WHERE player_ucid='pro';")
+    await p9b.scan()
+    psql("INSERT INTO logbook_pilot_qualifications (player_ucid, qualification_id) VALUES ('pro',15),('pro',16);")
+    await p9b.scan()
+    check(awards('pro').count('26') == 2, f"combat_readiness default (repeat): requalifying pays again (got {awards('pro')})")
+
+    # 9c. Hardcore repeat: a new streak after a broken one earns the medal again.
+    def s9c():
+        s6()
+    hc = config(); hc['hardcore'] = {'servers': ['JSH Dedicated Campaign', 'Foothold Alpha']}
+    hc['rules']['air_achievement']['repeat'] = True
+    p9c, _ = await scenario('9c. hardcore air_achievement repeat: true', s9c, hc, lambda p, r: None, hardcore=True)
+    psql("""INSERT INTO hardcore_sessions (server_name, player_ucid, campaign_id, hardcore_at_start, hardcore_revoked,
+             settled, gross_half_units, settled_at)
+             VALUES ('Campaign NA', 'hc', 1, TRUE, TRUE, TRUE, 50, (NOW() AT TIME ZONE 'utc') - INTERVAL '30 minutes');""")
+    await p9c.scan()                                   # streak broken -> reset
+    for i in range(10):
+        psql(f"""INSERT INTO hardcore_sessions (server_name, player_ucid, campaign_id, hardcore_at_start,
+                 settled, gross_half_units, settled_at)
+                 VALUES ('Campaign NA', 'hc', 1, TRUE, TRUE, 50, (NOW() AT TIME ZONE 'utc') - INTERVAL '{20 - i} minutes');""")
+    await p9c.scan()
+    check(awards('hc').count('28') == 2, f"a second 10-session streak earns a second Air Achievement Medal (got {awards('hc')})")
+
     print()
     print(f'{len(fails)} failure(s)' if fails else 'all AwardAutomation end-to-end checks passed')
     psql(f'DROP DATABASE IF EXISTS {DB};', DSN)

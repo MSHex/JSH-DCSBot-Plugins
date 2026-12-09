@@ -27,6 +27,7 @@ DEFAULT:
   rules:
     combat_readiness:
       enabled: true
+      repeat: true
       # Stable Logbook database ID. The label is informational; the ID wins.
       award_id: 26
       award_name: Combat Readiness Medal
@@ -43,6 +44,7 @@ DEFAULT:
     # pilot must have at least 1,000 hours in the active campaign.
     air_force_cross:
       enabled: true
+      repeat: false
       award_id: 12
       award_name: Air Force Cross
       credits: 4500
@@ -54,6 +56,7 @@ DEFAULT:
     # hours flown in one of these exact statistics.slot aircraft types.
     airmans_medal:
       enabled: true
+      repeat: true
       award_id: 14
       award_name: Airman's Medal
       credits: 2500
@@ -70,6 +73,7 @@ DEFAULT:
     # records these as plane kills plus helicopter kills.
     aerial_achievement:
       enabled: true
+      repeat: false
       award_id: 17
       award_name: Aerial Achievement Medal
       credits: 1500
@@ -86,6 +90,7 @@ DEFAULT:
     # reward block, start in Hardcore, and finish without Hardcore revocation.
     air_achievement:
       enabled: true
+      repeat: false
       # ID 28 is Air Achievement Medal. ID 17 is the separate Aerial
       # Achievement Medal and must not be used for this Hardcore rule.
       award_id: 28
@@ -95,6 +100,7 @@ DEFAULT:
 
     air_commendation:
       enabled: true
+      repeat: false
       award_id: 24
       award_name: Air Commendation Medal
       credits: 1500
@@ -104,6 +110,7 @@ DEFAULT:
     # hours of total campaign flight time.
     combat_action:
       enabled: true
+      repeat: true
       award_id: 18
       award_name: Combat Action Medal
       credits: 750

@@ -67,8 +67,12 @@ class Cursor:
         return False
 
     async def execute(self, query, params=()):
-        it = iter(params or ())
-        q = re.sub(r'%s', lambda m: lit(next(it)), query).replace('%%', '%').strip().rstrip(';')
+        if isinstance(params, dict):           # %(name)s placeholders
+            q = re.sub(r'%\((\w+)\)s', lambda m: lit(params[m.group(1)]), query)
+        else:
+            it = iter(params or ())
+            q = re.sub(r'%s', lambda m: lit(next(it)), query)
+        q = q.replace('%%', '%').strip().rstrip(';')
         if re.match(r'(?is)^\s*(SELECT|WITH)\b', q) or re.search(r'(?is)\bRETURNING\b', q):
             rows = json.loads(psql(self.dsn, f"WITH q AS ({q}) SELECT COALESCE(json_agg(q), '[]') FROM q;"))
             rows = [{k: _ts(v) for k, v in r.items()} for r in rows]

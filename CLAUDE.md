@@ -272,7 +272,7 @@ neither MOOSE nor the FunkMan package — only `{X, Z, Alt, AoA}` plus
 | `jsh_doctor` | `/jsh doctor`: the silent-mistake checks from this file |
 | `jsh_logistics` | Credits per Foothold delivery and per minute flown in a logistics aircraft |
 | `inactivitydecay` | Monthly credit deduction, then rank and Pilot removal, for inactive Discord pilots |
-| `jsh_tasking` | Weekly tasking board: sign-ups, taskings, winglead, boards, Monday/Thursday pings |
+| `jsh_tasking` | Weekly tasking board, one post per event: fixed/rotary-wing sign-ups, taskings per aircraft, winglead, boards, pings |
 
 `rankstatus` imports `jsh_ranks.grants` **lazily, inside the method**: at
 module level it would make rankstatus fail to load without `jsh_ranks`, and

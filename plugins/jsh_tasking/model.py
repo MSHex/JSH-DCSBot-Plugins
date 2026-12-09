@@ -14,7 +14,23 @@ WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
 #: Support roles always offered in the sign-up menu, next to the modules.
 SUPPORT_ROLES = ['GCI', 'Blue Tactical Commander', 'Package Planner']
 
-DEFAULT_MARKERS = {'tentative': '*', 'multiple': '+', 'winglead': '★'}
+DEFAULT_MARKERS = {'unsure': '*', 'multiple': '+', 'winglead': '★'}
+
+#: Aircraft one pilot can sign up with in one go: one tasking menu per
+#: aircraft, and Discord allows four menus above the Submit button.
+MAX_AIRCRAFT = 4
+
+
+def markers_of(*layers: Optional[dict]) -> dict:
+    """Merge marker settings, oldest first. `tentative` is the pre-1.2 name of `unsure`."""
+    out = dict(DEFAULT_MARKERS)
+    for layer in layers:
+        layer = dict(layer or {})
+        if 'tentative' in layer and 'unsure' not in layer:
+            layer['unsure'] = layer['tentative']
+        layer.pop('tentative', None)
+        out.update({k: v for k, v in layer.items() if v})
+    return out
 
 #: Discord's own limits for an embed.
 FIELD_VALUE_MAX = 1024
@@ -67,21 +83,31 @@ def due(now: datetime, slot: Slot, done: bool, grace: timedelta) -> bool:
 class Pilot:
     discord_id: int
     name: str
-    roles: list[str] = field(default_factory=list)
-    taskings: list[str] = field(default_factory=list)
-    tentative: bool = False
+    #: Each role signed up for -> the taskings flown in it. Support roles
+    #: (GCI, ...) carry none.
+    roles: dict[str, list[str]] = field(default_factory=dict)
+    unsure: bool = False
     declined: bool = False
 
+    @property
+    def taskings(self) -> list[str]:
+        """Every tasking across this pilot's aircraft, first seen first."""
+        out: list[str] = []
+        for tasks in self.roles.values():
+            out += [t for t in tasks if t not in out]
+        return out
 
-def label(p: Pilot, markers: dict, leads: dict[str, int]) -> str:
-    """'Curse [SEAD★/DEAD] * +' -- name, taskings (winglead marked on the
-    one led), then the markers that apply."""
+
+def label(p: Pilot, markers: dict, leads: dict[str, int], role: Optional[str] = None) -> str:
+    """'Curse [DEAD★/Strike] * +' -- name, the taskings flown in `role` (the
+    winglead marked on the one led), then the markers that apply."""
     text = p.name
-    if p.taskings:
+    tasks = p.roles.get(role, []) if role else p.taskings
+    if tasks:
         text += " [" + "/".join(t + (markers['winglead'] if leads.get(t) == p.discord_id else '')
-                               for t in p.taskings) + "]"
-    if p.tentative:
-        text += f" {markers['tentative']}"
+                               for t in tasks) + "]"
+    if p.unsure:
+        text += f" {markers['unsure']}"
     if len(p.roles) > 1:
         text += f" {markers['multiple']}"
     return text
@@ -97,25 +123,33 @@ def column(names: list[str]) -> str:
 
 @dataclass
 class Tasking:
-    """The admin-editable body. Carried over week to week until edited."""
+    """The admin-editable body of one event. Carried over week to week until edited."""
     title: str = 'Weekly Tasking'
     subtitle: str = ''
     situation: str = ''
     objectives: str = ''
     notes: str = ''
-    time: Optional[int] = None          # unix seconds, UTC
+    time: Optional[int] = None          # unix seconds, UTC; a Discord event's start wins
+    event_url: str = ''                 # set at render time from the Discord event
     map: str = ''
-    mods: str = ''
-    host: str = ''
     banner: str = ''
     missions: list[str] = field(default_factory=list)
-    modules: list[str] = field(default_factory=list)
+    fixed_wing: list[str] = field(default_factory=list)
+    rotary_wing: list[str] = field(default_factory=list)
     taskings: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: Optional[dict]) -> 'Tasking':
+        d = dict(d or {})
+        # Up to 1.1 every aircraft was in one `modules` list.
+        if 'modules' in d and not d.get('fixed_wing') and not d.get('rotary_wing'):
+            d['fixed_wing'] = d['modules']
         known = set(cls.__dataclass_fields__)
-        return cls(**{k: v for k, v in (d or {}).items() if k in known})
+        return cls(**{k: v for k, v in d.items() if k in known})
+
+    @property
+    def aircraft(self) -> list[str]:
+        return list(self.fixed_wing) + [m for m in self.rotary_wing if m not in self.fixed_wing]
 
 
 def description(t: Tasking) -> str:
@@ -129,19 +163,22 @@ def description(t: Tasking) -> str:
     return clip('\n\n'.join(parts), DESCRIPTION_MAX)
 
 
+BREAK = ('\u200b', '\u200b', False)
+
+
 def fields(t: Tasking, pilots: Iterable[Pilot], leads: dict[str, int], markers: dict,
            intel: list[tuple[str, str]]) -> list[tuple[str, str, bool]]:
     """(name, value, inline) for every field, in display order, within Discord's limits."""
-    markers = {**DEFAULT_MARKERS, **(markers or {})}
+    markers = markers_of(markers)
     pilots = list(pilots)
     active = [p for p in pilots if not p.declined]
     out: list[tuple[str, str, bool]] = []
 
     if t.time:
-        out.append(('Time', f"<t:{int(t.time)}:F> (<t:{int(t.time)}:R>)", False))
-    out.append(('Map', t.map or '—', True))
-    out.append(('Required Mods', t.mods or '—', True))
-    out.append(('Host', t.host or '—', True))
+        when = f"<t:{int(t.time)}:F> (<t:{int(t.time)}:R>)"
+        out.append(('Time', when + (f" — [Event]({t.event_url})" if t.event_url else ''), False))
+    if t.map:
+        out.append(('Map', t.map, False))
     if t.missions:
         out.append(('Missions', clip(' • '.join(t.missions), FIELD_VALUE_MAX), False))
     if t.taskings:
@@ -149,37 +186,44 @@ def fields(t: Tasking, pilots: Iterable[Pilot], leads: dict[str, int], markers: 
                       for task in t.taskings]
         out.append((f"Taskings / Winglead {markers['winglead']}", column(lead_lines), False))
 
-    # Unused modules are skipped to keep the embed under 25 fields.
-    flown = False
-    for role in t.modules:
-        names = [label(p, markers, leads) for p in active if role in p.roles]
-        if names:
-            out.append((f"{role} ({len(names)})", column(names), True))
-            flown = True
-    if flown:
-        # A blank full-width field ends the aircraft row, so the support roles
-        # always start a row of their own instead of sharing one with a jet.
-        out.append(('\u200b', '\u200b', False))
+    # Fixed wing, then rotary wing, each group on its own rows. Unused
+    # aircraft are skipped to keep the embed under 25 fields.
+    for group in (t.fixed_wing, t.rotary_wing):
+        flown = False
+        for role in group:
+            names = [label(p, markers, leads, role) for p in active if role in p.roles]
+            if names:
+                out.append((f"{role} ({len(names)})", column(names), True))
+                flown = True
+        if flown:
+            out.append(BREAK)
     # Support roles always show, as on the original board.
     for role in SUPPORT_ROLES:
-        names = [label(p, markers, leads) for p in active if role in p.roles]
+        names = [label(p, markers, leads, role) for p in active if role in p.roles]
         out.append((f"{role} ({len(names)})", column(names), True))
 
-    tentative = [p.name for p in active if p.tentative]
-    if tentative:
-        out.append(('Tentative', column(tentative), False))
+    unsure = [p.name for p in active if p.unsure]
+    if unsure:
+        out.append(('Unsure', column(unsure), False))
     declined = [p.name for p in pilots if p.declined]
     if declined:
         out.append(('Declined', column(declined), False))
     if intel:
         out.append(('Intel', clip('\n'.join(f"[{n}]({u})" for n, u in intel), FIELD_VALUE_MAX), False))
-    out.append(('\u200b', f"{markers['tentative']} = Tentative, {markers['multiple']} = Multiple roles, "
+    out.append(('\u200b', f"{markers['unsure']} = Unsure, {markers['multiple']} = Multiple roles, "
                     f"{markers['winglead']} = Winglead", False))
 
     # Keep inside 25 fields: drop the least important (the end) first.
     if len(out) > FIELDS_MAX:
         out = out[:FIELDS_MAX - 1] + [out[-1]]
     return out
+
+
+def unknown_aircraft_taskings(picked: dict[str, list[str]], t: Tasking) -> list[str]:
+    """Aircraft or taskings in a sign-up that the event no longer offers."""
+    bad = [a for a in picked if a not in t.aircraft]
+    bad += [x for tasks in picked.values() for x in tasks if x not in t.taskings]
+    return bad
 
 
 def embed_size(title: str, desc: str, flds: list[tuple[str, str, bool]]) -> int:

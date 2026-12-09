@@ -78,7 +78,7 @@ mapping:
         type: str
         nullable: false
         pattern: '(?i)^(MON|TUE|WED|THU|FRI|SAT|SUN) \d{1,2}:\d{2}$'
-        desc: Weekly reminder that mentions everyone signed up or tentative (UTC). Omit for none.
+        desc: Weekly reminder that mentions everyone signed up or unsure, across every event (UTC). Omit for none.
         example: THU 19:00
       grace_hours:
         type: float
@@ -95,12 +95,17 @@ mapping:
         type: map
         nullable: false
         desc: Marker text or emoji. /tasking marker overrides these.
-        example: "{tentative: '*', multiple: '+', winglead: '★'}"
+        example: "{unsure: '*', multiple: '+', winglead: '★'}"
         mapping:
+          unsure:
+            type: str
+            nullable: false
+            desc: Shown after a pilot marked Unsure.
+            example: "*"
           tentative:
             type: str
             nullable: false
-            desc: Shown after a tentative pilot.
+            desc: Deprecated since 1.2; the old name of unsure.
             example: "*"
           multiple:
             type: str
@@ -148,16 +153,64 @@ mapping:
             nullable: false
             desc: A mission name.
             example: Black Horse 02
+      fixed_wing:
+        type: seq
+        nullable: false
+        desc: Fixed-wing aircraft /tasking choose offers (max 25), in their own sign-up menu. GCI, Blue Tactical Commander and Package Planner are separate buttons.
+        example: "[A-10C II, F-16C, F/A-18C]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: A module or seat.
+            example: F-4E Pilot
+      rotary_wing:
+        type: seq
+        nullable: false
+        desc: Helicopters /tasking choose offers (max 25), in their own sign-up menu.
+        example: "[AH-64D Pilot, Ka-50, UH-1H]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: A module or seat.
+            example: Ka-50
       modules:
         type: seq
         nullable: false
-        desc: Aircraft /tasking choose offers (max 25). GCI, Blue Tactical Commander and Package Planner are separate buttons.
+        desc: Deprecated since 1.2; read as fixed_wing when neither fixed_wing nor rotary_wing is set.
         example: "[A-4C, F-5]"
         sequence:
           - type: str
             nullable: false
             desc: A module or seat.
             example: F-4E Pilot
+      events:
+        type: seq
+        nullable: false
+        desc: One tasking post per event, each with its own briefing, aircraft, taskings and sign-ups. Omit for a single post.
+        example: "[{key: friday, title: Friday Op}, {key: sunday, title: Sunday Op}]"
+        sequence:
+          - type: map
+            nullable: false
+            desc: One event.
+            example: "{key: friday, title: Friday Op, discord_event: 1234567890123456789}"
+            mapping:
+              key:
+                type: str
+                required: true
+                nullable: false
+                pattern: '^[a-z0-9_-]{1,40}$'
+                desc: Short permanent id (lowercase, digits, - and _). Sign-ups and buttons are stored under it, so do not rename it.
+                example: friday
+              title:
+                type: str
+                nullable: false
+                desc: Title the post starts with, and the name commands show. /tasking edit can change the post's title.
+                example: Friday Op
+              discord_event:
+                type: int
+                nullable: false
+                desc: Discord scheduled event ID (right-click the event, Copy Event ID). Its start time, and for a recurring event its next one, is shown with a link.
+                example: "1234567890123456789"
       taskings:
         type: seq
         nullable: false

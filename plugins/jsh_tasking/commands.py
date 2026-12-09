@@ -13,31 +13,57 @@ from typing import Literal, Optional
 from . import model
 
 CID = 'jsh_tasking:'          # custom_id prefix; must never change, buttons are persistent
+DEFAULT_EVENT = 'default'     # the one event when `events` is not configured
 
 
 class Tasking(Plugin):
     """
-    A weekly tasking board in a dedicated read-only channel: an admin-edited
-    briefing carried over week to week, sign-ups by module or support role,
-    a DCS tasking and winglead per pilot, persistent extra messages, and
-    scheduled pings. Runs on the master node only.
+    A weekly tasking board in a dedicated read-only channel: one post per
+    event (Friday, Sunday, ...), each with its own admin-edited briefing
+    carried over week to week, sign-ups by aircraft (fixed and rotary wing)
+    or support role, taskings per aircraft, a winglead per tasking, persistent
+    extra messages, and scheduled pings. Runs on the master node only.
     """
 
     def __init__(self, bot: DCSServerBot, eventlistener=None):
         super().__init__(bot, eventlistener)
         self._tasks: set[asyncio.Task] = set()
         self._lock = asyncio.Lock()
+        self._shown_time: dict[str, Optional[int]] = {}
+        self._event_warned: set[int] = set()
 
     # ---------------------------------------------------------------- config
     def cfg(self) -> dict:
         return self.locals.get(DEFAULT_TAG, {}) or {}
+
+    def events(self) -> list[dict]:
+        """The configured events, in posting order. Without `events`, one."""
+        out = []
+        for ev in self.cfg().get('events') or []:
+            key = str(ev.get('key') or '').strip()
+            if key and key not in {e['key'] for e in out}:
+                out.append({**ev, 'key': key})
+        return out or [{'key': DEFAULT_EVENT}]
+
+    def event_cfg(self, key: str) -> dict:
+        return next((e for e in self.events() if e['key'] == key), {'key': key})
+
+    def resolve_event(self, key: Optional[str]) -> Optional[str]:
+        """An event key from a command argument; the first event when omitted."""
+        keys = [e['key'] for e in self.events()]
+        if not key:
+            return keys[0]
+        return next((k for k in keys if k.casefold() == key.strip().casefold()), None)
+
+    def event_title(self, key: str) -> str:
+        return str(self.event_cfg(key).get('title') or key)
 
     def channel(self) -> Optional[discord.TextChannel]:
         cid = self.cfg().get('channel')
         return self.bot.get_channel(int(cid)) if cid else None
 
     def message_channel(self, state: dict) -> Optional[discord.abc.Messageable]:
-        """Where the live tasking message is: the last /tasking post target, else `channel`."""
+        """Where an event's live message is: the last /tasking post target, else `channel`."""
         return (self.bot.get_channel(int(state['channel_id'])) if state.get('channel_id') else None) \
             or self.channel()
 
@@ -66,60 +92,128 @@ class Tasking(Plugin):
         links += [(str(i['label']), str(i['url'])) for i in (cfg.get('intel_links') or [])]
         return links[:5]
 
+    def options(self, what: str) -> list[str]:
+        """What /tasking choose offers for `what`, from the yaml."""
+        cfg = self.cfg()
+        values = cfg.get(what)
+        if what == 'fixed_wing' and not values and not cfg.get('rotary_wing'):
+            values = cfg.get('modules')                  # pre-1.2: one `modules` list
+        return list(values or [])[:25]
+
     # ------------------------------------------------------------- lifecycle
     async def cog_load(self) -> None:
         await super().cog_load()
         if self.node.master and self.cfg().get('enabled', True):
-            state = await self.state()
-            self.bot.add_view(await self.view(state), message_id=state.get('message_id'))
+            await self.adopt_legacy()
+            for ev in self.events():
+                state = await self.state(ev['key'])
+                self.bot.add_view(await self.view(ev['key'], state), message_id=state.get('message_id'))
+            # Redraw every post once ready: after an upgrade the live message
+            # still carries the old buttons, and the event time may have moved.
+            task = asyncio.create_task(self.redraw_all())
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
             utils.safe_start(self.schedule)
+
+    async def redraw_all(self) -> None:
+        await self.bot.wait_until_ready()
+        for ev in self.events():
+            try:
+                await self.refresh(ev['key'])
+            except Exception as ex:
+                self.log.warning(f"JSH Tasking: could not redraw '{ev['key']}': {ex}")
 
     async def cog_unload(self) -> None:
         await utils.safe_cancel(self.schedule)
         await super().cog_unload()
 
     # -------------------------------------------------------------------- db
-    async def state(self) -> dict:
+    async def adopt_legacy(self) -> None:
+        """Up to 1.1 there was one tasking (event ''). It becomes the first event,
+        sign-ups and live message included, so an upgrade loses nothing."""
+        first = self.events()[0]['key']
         async with self.apool.connection() as conn:
-            await conn.execute("INSERT INTO jsh_tasking_state (id, body) VALUES (1, %(b)s) "
-                               "ON CONFLICT (id) DO NOTHING", {'b': Json(self.defaults())})
+            async with conn.transaction():
+                cur = await conn.execute("SELECT 1 FROM jsh_tasking_state WHERE event = %(e)s", {'e': first})
+                if await cur.fetchone():
+                    return
+                cur = await conn.execute("UPDATE jsh_tasking_state SET event = %(e)s WHERE event = '' "
+                                         "RETURNING event", {'e': first})
+                if await cur.fetchone():
+                    # Cascades to jsh_tasking_roles / jsh_tasking_leads.
+                    await conn.execute("UPDATE jsh_tasking_pilots SET event = %(e)s WHERE event = ''",
+                                       {'e': first})
+                    self.log.info(f"JSH Tasking: the existing tasking is now event '{first}'.")
+
+    async def state(self, event: str) -> dict:
+        async with self.apool.connection() as conn:
+            await conn.execute("INSERT INTO jsh_tasking_state (event, body) VALUES (%(e)s, %(b)s) "
+                               "ON CONFLICT (event) DO NOTHING", {'e': event, 'b': Json(self.defaults(event))})
             cur = await conn.cursor(row_factory=dict_row).execute(
-                "SELECT * FROM jsh_tasking_state WHERE id = 1")
+                "SELECT * FROM jsh_tasking_state WHERE event = %(e)s", {'e': event})
             return await cur.fetchone()
 
-    def defaults(self) -> dict:
+    def defaults(self, event: str) -> dict:
         cfg = self.cfg()
-        return {'title': cfg.get('title', 'Weekly Tasking'),
-                'modules': list(cfg.get('modules') or [])[:25],
-                'taskings': list(cfg.get('taskings') or [])[:25]}
+        return {'title': self.event_cfg(event).get('title') or cfg.get('title', 'Weekly Tasking'),
+                'fixed_wing': self.options('fixed_wing'),
+                'rotary_wing': self.options('rotary_wing'),
+                'taskings': self.options('taskings')}
 
     def markers(self, state: dict) -> dict:
-        return {**model.DEFAULT_MARKERS, **(self.cfg().get('markers') or {}), **(state.get('markers') or {})}
+        return model.markers_of(self.cfg().get('markers'), state.get('markers'))
 
-    async def save_body(self, changes: dict, user_id: int) -> None:
+    async def save_body(self, event: str, changes: dict, user_id: int) -> None:
         async with self.apool.connection() as conn:
             await conn.execute("UPDATE jsh_tasking_state SET body = body || %(c)s, updated_by = %(u)s, "
-                               "updated_at = now() AT TIME ZONE 'utc' WHERE id = 1",
-                               {'c': Json(changes), 'u': user_id})
+                               "updated_at = now() AT TIME ZONE 'utc' WHERE event = %(e)s",
+                               {'c': Json(changes), 'u': user_id, 'e': event})
 
-    async def pilots(self, week) -> tuple[list[model.Pilot], dict[str, int]]:
+    async def pilots(self, week, event: str) -> tuple[list[model.Pilot], dict[str, int]]:
         async with self.apool.connection() as conn:
             cur = await conn.cursor(row_factory=dict_row).execute("""
-                SELECT p.*, COALESCE(array_agg(r.role) FILTER (WHERE r.role IS NOT NULL), '{}') AS roles
+                SELECT p.discord_id, p.name, p.tentative, p.declined,
+                       COALESCE(json_agg(json_build_array(r.role, r.taskings))
+                                FILTER (WHERE r.role IS NOT NULL), '[]') AS roles
                 FROM jsh_tasking_pilots p
-                LEFT JOIN jsh_tasking_roles r ON r.week = p.week AND r.discord_id = p.discord_id
-                WHERE p.week = %(w)s GROUP BY p.week, p.discord_id ORDER BY p.name""", {'w': week})
-            pilots = [model.Pilot(r['discord_id'], r['name'], list(r['roles']), list(r['taskings']),
+                LEFT JOIN jsh_tasking_roles r
+                  ON r.week = p.week AND r.event = p.event AND r.discord_id = p.discord_id
+                WHERE p.week = %(w)s AND p.event = %(e)s
+                GROUP BY p.week, p.event, p.discord_id ORDER BY p.name""", {'w': week, 'e': event})
+            pilots = [model.Pilot(r['discord_id'], r['name'], {role: list(t or []) for role, t in r['roles']},
                                   r['tentative'], r['declined']) for r in await cur.fetchall()]
-            cur = await conn.execute("SELECT tasking, discord_id FROM jsh_tasking_leads WHERE week = %(w)s",
-                                     {'w': week})
+            cur = await conn.execute("SELECT tasking, discord_id FROM jsh_tasking_leads "
+                                     "WHERE week = %(w)s AND event = %(e)s", {'w': week, 'e': event})
             leads = {t: d for t, d in await cur.fetchall()}
         return pilots, leads
 
+    # ---------------------------------------------------------- event time
+    async def discord_event(self, event: str) -> tuple[Optional[int], str]:
+        """(start, url) of the event's Discord scheduled event, if one is set.
+        A recurring event's start moves to the next occurrence by itself."""
+        eid = self.event_cfg(event).get('discord_event')
+        channel = self.channel()
+        if not eid or not channel:
+            return None, ''
+        guild = channel.guild
+        try:
+            scheduled = guild.get_scheduled_event(int(eid)) or await guild.fetch_scheduled_event(int(eid))
+        except discord.HTTPException as ex:
+            if int(eid) not in self._event_warned:
+                self._event_warned.add(int(eid))
+                self.log.warning(f"JSH Tasking: Discord event {eid} for '{event}' not found ({ex}); "
+                                 f"the time from /tasking details is shown instead.")
+            return None, ''
+        return int(scheduled.start_time.timestamp()), scheduled.url
+
     # ------------------------------------------------------------ rendering
-    async def embed(self, state: dict) -> discord.Embed:
+    async def embed(self, event: str, state: dict) -> discord.Embed:
         t = model.Tasking.from_dict(state['body'])
-        pilots, leads = await self.pilots(state['week'])
+        start, url = await self.discord_event(event)
+        if start:
+            t.time, t.event_url = start, url
+        self._shown_time[event] = t.time
+        pilots, leads = await self.pilots(state['week'], event)
         desc = model.description(t)
         flds = model.fields(t, pilots, leads, self.markers(state), self.intel())
         over = model.embed_size(t.title, desc, flds) - model.TOTAL_MAX + 50
@@ -134,13 +228,13 @@ class Tasking(Plugin):
         embed.set_footer(text=f"Sign-ups reset {self.cfg().get('reset', 'MON 00:00')}Z")
         return embed
 
-    async def view(self, state: dict) -> discord.ui.View:
-        return TaskingView(self, model.Tasking.from_dict(state['body']), self.intel())
+    async def view(self, event: str, state: dict) -> discord.ui.View:
+        return TaskingView(self, event, self.intel())
 
-    async def refresh(self) -> None:
-        """Redraw the tasking message after any change."""
+    async def refresh(self, event: str) -> None:
+        """Redraw an event's message after any change."""
         async with self._lock:
-            state = await self.state()
+            state = await self.state(event)
             channel = self.message_channel(state)
             if not channel or not state.get('message_id'):
                 return
@@ -148,115 +242,141 @@ class Tasking(Plugin):
                 message = await channel.fetch_message(state['message_id'])
             except discord.NotFound:
                 return
-            view = await self.view(state)
-            await message.edit(embed=await self.embed(state), view=view)
+            view = await self.view(event, state)
+            await message.edit(embed=await self.embed(event, state), view=view)
             self.bot.add_view(view, message_id=message.id)
 
     # --------------------------------------------------------------- signups
-    async def winglead_picker(self, interaction: discord.Interaction) -> None:
+    async def current(self, event: str, uid: int) -> tuple[model.Tasking, Optional[model.Pilot], dict, dict]:
+        state = await self.state(event)
+        pilots, leads = await self.pilots(state['week'], event) if state['week'] else ([], {})
+        me = next((p for p in pilots if p.discord_id == uid), None)
+        return model.Tasking.from_dict(state['body']), me, leads, state
+
+    async def aircraft_picker(self, interaction: discord.Interaction, event: str) -> None:
         await interaction.response.defer(ephemeral=True)
-        state = await self.state()
-        pilots, leads = await self.pilots(state['week']) if state['week'] else ([], {})
-        me = next((p for p in pilots if p.discord_id == interaction.user.id), None)
-        if not me or not me.taskings:
-            await interaction.followup.send("Pick your taskings first; winglead is per tasking.", ephemeral=True)
+        t, me, _, state = await self.current(event, interaction.user.id)
+        if not state['week']:
+            await interaction.followup.send("No tasking is posted yet.", ephemeral=True)
             return
-        await interaction.followup.send("Which of your taskings do you lead?", ephemeral=True,
-                                        view=WingleadView(self, me.taskings,
+        if not t.aircraft:
+            await interaction.followup.send("No aircraft are offered for this event yet.", ephemeral=True)
+            return
+        mine = [r for r in (me.roles if me else {}) if r not in model.SUPPORT_ROLES]
+        await interaction.followup.send(
+            f"**{self.event_title(event)}** — pick up to {model.MAX_AIRCRAFT} aircraft, then **Submit**.",
+            ephemeral=True, view=AircraftView(self, event, t, mine, me.roles if me else {}))
+
+    async def winglead_picker(self, interaction: discord.Interaction, event: str) -> None:
+        await interaction.response.defer(ephemeral=True)
+        _, me, leads, _ = await self.current(event, interaction.user.id)
+        if not me or not me.taskings:
+            await interaction.followup.send("Pick your aircraft and their taskings first; winglead is per tasking.",
+                                            ephemeral=True)
+            return
+        await interaction.followup.send("Which of your taskings do you lead? Then **Submit**.", ephemeral=True,
+                                        view=WingleadView(self, event, me.taskings,
                                                           [t for t in me.taskings if leads.get(t) == me.discord_id]))
 
-    async def signup(self, interaction: discord.Interaction, action: str, value=None) -> None:
-        await interaction.response.defer(ephemeral=True)
-        state = await self.state()
+    async def signup(self, interaction: discord.Interaction, event: str, action: str, value=None) -> None:
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True)
+        state = await self.state(event)
         week, uid = state['week'], interaction.user.id
         if not week:
             await interaction.followup.send("No tasking is posted yet.", ephemeral=True)
             return
+        if action == 'aircraft':
+            bad = model.unknown_aircraft_taskings(value, model.Tasking.from_dict(state['body']))
+            if bad:
+                await interaction.followup.send(f"No longer offered: {', '.join(bad)}. Open the menu again.",
+                                                ephemeral=True)
+                return
         name = interaction.user.display_name
         reply = None
+        p = {'w': week, 'e': event, 'u': uid}
+        mine = "week=%(w)s AND event=%(e)s AND discord_id=%(u)s"
         async with self.apool.connection() as conn:
             async with conn.transaction():
                 if action != 'withdraw':
                     await conn.execute("""
-                        INSERT INTO jsh_tasking_pilots (week, discord_id, name) VALUES (%(w)s, %(u)s, %(n)s)
-                        ON CONFLICT (week, discord_id) DO UPDATE SET name = excluded.name""",
-                                       {'w': week, 'u': uid, 'n': name})
-                p = {'w': week, 'u': uid}
+                        INSERT INTO jsh_tasking_pilots (week, event, discord_id, name)
+                        VALUES (%(w)s, %(e)s, %(u)s, %(n)s)
+                        ON CONFLICT (week, event, discord_id) DO UPDATE SET name = excluded.name""",
+                                       {**p, 'n': name})
                 if action == 'aircraft':
-                    # Replaces the aircraft only; GCI / BTC / Planner are toggled separately.
-                    await conn.execute("DELETE FROM jsh_tasking_roles WHERE week=%(w)s AND discord_id=%(u)s "
-                                       "AND role <> ALL(%(s)s)", {**p, 's': model.SUPPORT_ROLES})
-                    for role in value:
-                        await conn.execute("INSERT INTO jsh_tasking_roles VALUES (%(w)s, %(u)s, %(r)s) "
-                                           "ON CONFLICT DO NOTHING", {**p, 'r': role})
-                    await conn.execute("UPDATE jsh_tasking_pilots SET declined=FALSE "
-                                       "WHERE week=%(w)s AND discord_id=%(u)s", p)
-                    reply = f"Aircraft: {', '.join(value) or 'none'}."
+                    # value: {aircraft: [taskings]}. Replaces the aircraft only;
+                    # GCI / BTC / Planner are toggled separately.
+                    await conn.execute(f"DELETE FROM jsh_tasking_roles WHERE {mine} AND role <> ALL(%(s)s)",
+                                       {**p, 's': model.SUPPORT_ROLES})
+                    for role, tasks in value.items():
+                        await conn.execute("INSERT INTO jsh_tasking_roles (week, event, discord_id, role, taskings) "
+                                           "VALUES (%(w)s, %(e)s, %(u)s, %(r)s, %(t)s)", {**p, 'r': role, 't': tasks})
+                    flown = sorted({x for tasks in value.values() for x in tasks})
+                    await conn.execute(f"DELETE FROM jsh_tasking_leads WHERE {mine} AND tasking <> ALL(%(t)s)",
+                                       {**p, 't': flown})
+                    await conn.execute(f"UPDATE jsh_tasking_pilots SET declined=FALSE WHERE {mine}", p)
+                    reply = '\n'.join(f"**{a}**: {', '.join(t) or 'no tasking'}" for a, t in value.items()) \
+                        or "No aircraft."
                 elif action == 'support':
-                    cur = await conn.execute("DELETE FROM jsh_tasking_roles WHERE week=%(w)s AND discord_id=%(u)s "
-                                             "AND role=%(r)s RETURNING role", {**p, 'r': value})
+                    cur = await conn.execute(f"DELETE FROM jsh_tasking_roles WHERE {mine} AND role=%(r)s "
+                                             "RETURNING role", {**p, 'r': value})
                     if await cur.fetchone():
                         reply = f"Removed from {value}."
                     else:
-                        await conn.execute("INSERT INTO jsh_tasking_roles VALUES (%(w)s, %(u)s, %(r)s)",
-                                           {**p, 'r': value})
-                        await conn.execute("UPDATE jsh_tasking_pilots SET declined=FALSE "
-                                           "WHERE week=%(w)s AND discord_id=%(u)s", p)
+                        await conn.execute("INSERT INTO jsh_tasking_roles (week, event, discord_id, role) "
+                                           "VALUES (%(w)s, %(e)s, %(u)s, %(r)s)", {**p, 'r': value})
+                        await conn.execute(f"UPDATE jsh_tasking_pilots SET declined=FALSE WHERE {mine}", p)
                         reply = f"Signed up as {value}."
-                elif action == 'taskings':
-                    await conn.execute("DELETE FROM jsh_tasking_leads WHERE week=%(w)s AND discord_id=%(u)s "
-                                       "AND tasking <> ALL(%(t)s)", {**p, 't': value})
-                    await conn.execute("UPDATE jsh_tasking_pilots SET taskings=%(t)s, declined=FALSE "
-                                       "WHERE week=%(w)s AND discord_id=%(u)s", {**p, 't': value})
-                    reply = f"Taskings: {', '.join(value) or 'none'}."
                 elif action == 'winglead':
                     # value: the taskings this pilot wants to lead (from WingleadView).
-                    cur = await conn.execute("SELECT taskings FROM jsh_tasking_pilots "
-                                             "WHERE week=%(w)s AND discord_id=%(u)s", p)
-                    mine = (await cur.fetchone())[0] or []
-                    await conn.execute("DELETE FROM jsh_tasking_leads WHERE week=%(w)s AND discord_id=%(u)s "
-                                       "AND tasking <> ALL(%(t)s)", {**p, 't': value})
+                    cur = await conn.execute(f"SELECT taskings FROM jsh_tasking_roles WHERE {mine}", p)
+                    flying = {x for (tasks,) in await cur.fetchall() for x in (tasks or [])}
+                    await conn.execute(f"DELETE FROM jsh_tasking_leads WHERE {mine} AND tasking <> ALL(%(t)s)",
+                                       {**p, 't': value})
                     took, taken = [], []
                     for t in value:
-                        if t not in mine:
+                        if t not in flying:
                             continue
-                        cur = await conn.execute("INSERT INTO jsh_tasking_leads VALUES (%(w)s, %(t)s, %(u)s) "
-                                                 "ON CONFLICT (week, tasking) DO NOTHING RETURNING tasking",
+                        cur = await conn.execute("INSERT INTO jsh_tasking_leads (week, event, tasking, discord_id) "
+                                                 "VALUES (%(w)s, %(e)s, %(t)s, %(u)s) "
+                                                 "ON CONFLICT (week, event, tasking) DO NOTHING RETURNING tasking",
                                                  {**p, 't': t})
                         if await cur.fetchone():
                             took.append(t)
                         else:
                             cur = await conn.execute("SELECT discord_id FROM jsh_tasking_leads "
-                                                     "WHERE week=%(w)s AND tasking=%(t)s", {**p, 't': t})
+                                                     "WHERE week=%(w)s AND event=%(e)s AND tasking=%(t)s",
+                                                     {**p, 't': t})
                             holder = (await cur.fetchone())[0]
                             (took if holder == uid else taken).append(t if holder == uid else f"{t} (<@{holder}>)")
                     reply = (f"Winglead for: {', '.join(took) or 'none'}."
                              + (f" Already led: {', '.join(taken)}." if taken else ''))
-                elif action == 'tentative':
-                    cur = await conn.execute("UPDATE jsh_tasking_pilots SET tentative = NOT tentative, "
-                                             "declined=FALSE WHERE week=%(w)s AND discord_id=%(u)s "
-                                             "RETURNING tentative", p)
-                    reply = "Marked tentative." if (await cur.fetchone())[0] else "No longer tentative."
+                elif action == 'unsure':
+                    cur = await conn.execute(f"UPDATE jsh_tasking_pilots SET tentative = NOT tentative, "
+                                             f"declined=FALSE WHERE {mine} RETURNING tentative", p)
+                    reply = "Marked unsure." if (await cur.fetchone())[0] else "No longer unsure."
                 elif action == 'declined':
-                    await conn.execute("DELETE FROM jsh_tasking_roles WHERE week=%(w)s AND discord_id=%(u)s", p)
-                    await conn.execute("DELETE FROM jsh_tasking_leads WHERE week=%(w)s AND discord_id=%(u)s", p)
-                    await conn.execute("UPDATE jsh_tasking_pilots SET declined=TRUE, tentative=FALSE, "
-                                       "taskings='{}' WHERE week=%(w)s AND discord_id=%(u)s", p)
+                    await conn.execute(f"DELETE FROM jsh_tasking_roles WHERE {mine}", p)
+                    await conn.execute(f"DELETE FROM jsh_tasking_leads WHERE {mine}", p)
+                    await conn.execute(f"UPDATE jsh_tasking_pilots SET declined=TRUE, tentative=FALSE "
+                                       f"WHERE {mine}", p)
                     reply = "Marked as declined."
                 elif action == 'withdraw':
-                    await conn.execute("DELETE FROM jsh_tasking_pilots WHERE week=%(w)s AND discord_id=%(u)s", p)
-                    reply = "Removed from this week's tasking."
-        await self.refresh()
+                    await conn.execute(f"DELETE FROM jsh_tasking_pilots WHERE {mine}", p)
+                    reply = f"Removed from {self.event_title(event)}."
+        await self.refresh(event)
         await interaction.followup.send(reply, ephemeral=True)
 
     # ------------------------------------------------------------- weekly jobs
-    async def reset(self) -> Optional[discord.Message]:
-        """New week: clear the channel, repost the boards and the carried-over tasking."""
+    async def reset(self) -> list[discord.Message]:
+        """New week: clear the channel, repost the boards, then one tasking per event."""
         channel = self.channel()
         if not channel:
             self.log.warning("JSH Tasking: channel not found; set `channel` in jsh_tasking.yaml.")
-            return None
+            return []
         week = model.week_of(datetime.now(timezone.utc))
+        posted = []
         async with self._lock:
             if self.cfg().get('read_only', True):
                 try:
@@ -274,58 +394,74 @@ class Tasking(Plugin):
                                              allowed_mentions=discord.AllowedMentions.none())
                     await conn.execute("UPDATE jsh_tasking_boards SET message_id=%(m)s WHERE id=%(i)s",
                                        {'m': msg.id, 'i': board['id']})
-                await conn.execute("UPDATE jsh_tasking_state SET week=%(w)s WHERE id=1", {'w': week})
                 keep = int(self.cfg().get('keep_weeks', 8))
                 await conn.execute("DELETE FROM jsh_tasking_pilots WHERE week < %(w)s",
                                    {'w': week - timedelta(weeks=keep)})
-            state = await self.state()
-            view = await self.view(state)
-            msg = await channel.send(embed=await self.embed(state), view=view,
-                                     allowed_mentions=discord.AllowedMentions.none())
+            for ev in self.events():
+                await self.state(ev['key'])
+                async with self.apool.connection() as conn:
+                    await conn.execute("UPDATE jsh_tasking_state SET week=%(w)s WHERE event=%(e)s",
+                                       {'w': week, 'e': ev['key']})
+                posted.append(await self._send(ev['key'], channel))
             async with self.apool.connection() as conn:
-                await conn.execute("UPDATE jsh_tasking_state SET message_id=%(m)s, channel_id=%(c)s WHERE id=1",
-                                   {'m': msg.id, 'c': channel.id})
                 await conn.execute("INSERT INTO jsh_tasking_runs (week, job) VALUES (%(w)s, 'reset') "
                                    "ON CONFLICT DO NOTHING", {'w': week})
-            self.bot.add_view(view, message_id=msg.id)
         self.log.info(f"JSH Tasking: weekly reset for {week}.")
+        return posted
+
+    async def _send(self, event: str, channel) -> discord.Message:
+        """Send an event's message and remember it. Caller holds the lock."""
+        state = await self.state(event)
+        view = await self.view(event, state)
+        msg = await channel.send(embed=await self.embed(event, state), view=view,
+                                 allowed_mentions=discord.AllowedMentions.none())
+        async with self.apool.connection() as conn:
+            await conn.execute("UPDATE jsh_tasking_state SET message_id=%(m)s, channel_id=%(c)s WHERE event=%(e)s",
+                               {'m': msg.id, 'c': channel.id, 'e': event})
+        self.bot.add_view(view, message_id=msg.id)
         return msg
 
     def board_embed(self, board: dict) -> discord.Embed:
         return discord.Embed(title=board['title'], description=model.clip(board['content'], 4096),
                              colour=discord.Colour.dark_grey()).set_footer(text=f"Board #{board['id']}")
 
-    async def jump(self) -> str:
-        state = await self.state()
-        channel = self.message_channel(state)
-        return (f"https://discord.com/channels/{channel.guild.id}/{channel.id}/{state['message_id']}"
-                if channel and state.get('message_id') else '')
+    async def jumps(self) -> str:
+        """'Friday Op: <link> | Sunday Op: <link>' for every posted event."""
+        out = []
+        for ev in self.events():
+            state = await self.state(ev['key'])
+            channel = self.message_channel(state)
+            if channel and state.get('message_id'):
+                link = f"https://discord.com/channels/{channel.guild.id}/{channel.id}/{state['message_id']}"
+                out.append(link if len(self.events()) == 1 else f"{self.event_title(ev['key'])}: {link}")
+        return ' | '.join(out)
 
     def pilot_roles(self) -> list[int]:
         return [int(r) for r in (self.cfg().get('pilot_roles') or [])]
 
     async def ping(self, roles: Optional[list[int]] = None, channel=None) -> None:
-        state = await self.state()
-        channel = channel or self.message_channel(state)
+        channel = channel or self.channel()
         roles = self.pilot_roles() if roles is None else roles
         if not channel or not roles:
             return
         await channel.send(f"{model.role_mentions(roles)} This week's tasking is up — sign up here: "
-                           f"{await self.jump()}",
+                           f"{await self.jumps()}",
                            allowed_mentions=discord.AllowedMentions(
                                roles=[discord.Object(r) for r in roles], users=False, everyone=False))
 
     async def remind(self) -> None:
         channel = self.channel()
-        state = await self.state()
-        if not channel or not state.get('week'):
+        if not channel:
             return
-        pilots, _ = await self.pilots(state['week'])
-        ids = [p.discord_id for p in pilots if not p.declined]
+        ids: list[int] = []
+        for ev in self.events():
+            state = await self.state(ev['key'])
+            if state.get('week'):
+                pilots, _ = await self.pilots(state['week'], ev['key'])
+                ids += [p.discord_id for p in pilots if not p.declined and p.discord_id not in ids]
         if not ids:
             return
-        head = f"Reminder: tasking {await self.jump()}\n"
-        chunk = head
+        chunk = f"Reminder: tasking {await self.jumps()}\n"
         for uid in ids:                              # 2000-character message limit
             if len(chunk) + 25 > 2000:
                 await channel.send(chunk, allowed_mentions=discord.AllowedMentions(users=True))
@@ -354,6 +490,12 @@ class Tasking(Plugin):
                         await conn.execute("INSERT INTO jsh_tasking_runs (week, job) VALUES (%(w)s, %(j)s) "
                                            "ON CONFLICT DO NOTHING", {'w': week, 'j': job})
                     await func()
+            # A recurring Discord event moves on to its next date by itself;
+            # redraw when the time shown is no longer the event's.
+            for ev in self.events():
+                start, _ = await self.discord_event(ev['key'])
+                if start and ev['key'] in self._shown_time and self._shown_time[ev['key']] != start:
+                    await self.refresh(ev['key'])
         except Exception as ex:
             self.log.exception(f"JSH Tasking: scheduled job failed: {ex}")
 
@@ -364,69 +506,97 @@ class Tasking(Plugin):
     # -------------------------------------------------------------- commands
     tasking = Group(name="tasking", description="Weekly tasking board")
 
-    @tasking.command(name='edit', description='Edit the briefing text (carried over each week)')
+    async def event_names(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        return [app_commands.Choice(name=self.event_title(e['key'])[:100], value=e['key'])
+                for e in self.events()
+                if current.casefold() in (e['key'] + ' ' + self.event_title(e['key'])).casefold()][:25]
+
+    async def pick_event(self, interaction: discord.Interaction, event: Optional[str]) -> Optional[str]:
+        key = self.resolve_event(event)
+        if key is None:
+            send = (interaction.followup.send if interaction.response.is_done()
+                    else interaction.response.send_message)
+            await send(f"No event `{event}`; configured: {', '.join(e['key'] for e in self.events())}.",
+                       ephemeral=True)
+        return key
+
+    @tasking.command(name='edit', description='Edit an event\'s briefing text (carried over each week)')
     @app_commands.guild_only()
-    async def edit(self, interaction: discord.Interaction):
+    @app_commands.describe(event='Which post; default the first')
+    async def edit(self, interaction: discord.Interaction, event: Optional[str] = None):
         if await self.deny(interaction):
             return
-        t = model.Tasking.from_dict((await self.state())['body'])
-        await interaction.response.send_modal(BriefingModal(self, t))
+        key = await self.pick_event(interaction, event)
+        if key is None:
+            return
+        t = model.Tasking.from_dict((await self.state(key))['body'])
+        await interaction.response.send_modal(BriefingModal(self, key, t))
 
-    @tasking.command(name='details', description='Set time, map, mods, host or banner')
+    @tasking.command(name='details', description='Set an event\'s time, map, banner or title')
     @app_commands.guild_only()
-    @app_commands.describe(time='UTC, as 2026-12-15 19:00', banner='Image URL', title='Embed title')
-    async def details(self, interaction: discord.Interaction, time: Optional[str] = None,
-                      map: Optional[str] = None, mods: Optional[str] = None, host: Optional[str] = None,
+    @app_commands.describe(event='Which post; default the first',
+                           time='UTC, as 2026-12-15 19:00. Ignored when the event has a discord_event',
+                           banner='Image URL', title='Embed title')
+    async def details(self, interaction: discord.Interaction, event: Optional[str] = None,
+                      time: Optional[str] = None, map: Optional[str] = None,
                       banner: Optional[str] = None, title: Optional[str] = None):
         await interaction.response.defer(ephemeral=True)
         if await self.deny(interaction):
             return
-        changes = {k: v for k, v in (('map', map), ('mods', mods), ('host', host),
-                                     ('banner', banner), ('title', title)) if v is not None}
+        key = await self.pick_event(interaction, event)
+        if key is None:
+            return
+        changes = {k: v for k, v in (('map', map), ('banner', banner), ('title', title)) if v is not None}
         if time:
             try:
                 changes['time'] = model.parse_when(time)
             except ValueError:
                 await interaction.followup.send("Time must look like `2026-12-15 19:00` (UTC).", ephemeral=True)
                 return
-        await self.save_body(changes, interaction.user.id)
-        await self.refresh()
+        await self.save_body(key, changes, interaction.user.id)
+        await self.refresh(key)
         await interaction.followup.send("Updated.", ephemeral=True)
 
-    @tasking.command(name='choose', description='Pick this tasking\'s missions, modules or DCS taskings')
+    @tasking.command(name='choose', description='Pick an event\'s missions, aircraft or DCS taskings')
     @app_commands.guild_only()
+    @app_commands.describe(event='Which post; default the first')
     async def choose(self, interaction: discord.Interaction,
-                     what: Literal['missions', 'modules', 'taskings']):
+                     what: Literal['missions', 'fixed_wing', 'rotary_wing', 'taskings'],
+                     event: Optional[str] = None):
         await interaction.response.defer(ephemeral=True)
         if await self.deny(interaction):
             return
-        options = list(self.cfg().get(what) or [])[:25]
+        key = await self.pick_event(interaction, event)
+        if key is None:
+            return
+        options = self.options(what)
         if not options:
             await interaction.followup.send(f"No `{what}` listed in jsh_tasking.yaml.", ephemeral=True)
             return
-        current = model.Tasking.from_dict((await self.state())['body'])
-        await interaction.followup.send(f"Choose {what}:", ephemeral=True,
-                                        view=ChooseView(self, what, options, getattr(current, what)))
+        current = model.Tasking.from_dict((await self.state(key))['body'])
+        await interaction.followup.send(f"{self.event_title(key)} — choose {what.replace('_', ' ')}, then **Submit**:",
+                                        ephemeral=True, view=ChooseView(self, key, what, options, getattr(current, what)))
 
-    @tasking.command(name='marker', description='Change a marker (tentative / multiple roles / winglead)')
+    @tasking.command(name='marker', description='Change a marker (unsure / multiple roles / winglead)')
     @app_commands.guild_only()
     @app_commands.describe(value='Text or emoji, e.g. * or :hourglass: or <:name:id>')
     async def marker(self, interaction: discord.Interaction,
-                     kind: Literal['tentative', 'multiple', 'winglead'], value: str):
+                     kind: Literal['unsure', 'multiple', 'winglead'], value: str):
         await interaction.response.defer(ephemeral=True)
         if await self.deny(interaction):
             return
         async with self.apool.connection() as conn:
-            await conn.execute("UPDATE jsh_tasking_state SET markers = markers || %(m)s WHERE id = 1",
+            await conn.execute("UPDATE jsh_tasking_state SET markers = (markers - 'tentative') || %(m)s",
                                {'m': Json({kind: value.strip()[:64]})})
-        await self.refresh()
+        for ev in self.events():
+            await self.refresh(ev['key'])
         await interaction.followup.send(f"{kind} marker is now {value}.", ephemeral=True)
 
-    async def post(self, channel) -> discord.Message:
-        """Post the menu without a reset: nothing is cleared, sign-ups are kept,
-        and the previous menu is deleted so only one is live."""
+    async def post(self, event: str, channel) -> discord.Message:
+        """Post an event's menu without a reset: nothing is cleared, sign-ups are
+        kept, and that event's previous menu is deleted so only one is live."""
         async with self._lock:
-            state = await self.state()
+            state = await self.state(event)
             old = self.message_channel(state)
             if old and state.get('message_id'):
                 try:
@@ -435,28 +605,27 @@ class Tasking(Plugin):
                     pass
             async with self.apool.connection() as conn:
                 # Before the first reset there is no week yet; start this one.
-                await conn.execute("UPDATE jsh_tasking_state SET week = COALESCE(week, %(w)s) WHERE id=1",
-                                   {'w': model.week_of(datetime.now(timezone.utc))})
-            state = await self.state()
-            view = await self.view(state)
-            msg = await channel.send(embed=await self.embed(state), view=view,
-                                     allowed_mentions=discord.AllowedMentions.none())
-            async with self.apool.connection() as conn:
-                await conn.execute("UPDATE jsh_tasking_state SET message_id=%(m)s, channel_id=%(c)s WHERE id=1",
-                                   {'m': msg.id, 'c': channel.id})
-            self.bot.add_view(view, message_id=msg.id)
-        return msg
+                await conn.execute("UPDATE jsh_tasking_state SET week = COALESCE(week, %(w)s) WHERE event=%(e)s",
+                                   {'w': model.week_of(datetime.now(timezone.utc)), 'e': event})
+            return await self._send(event, channel)
 
-    @tasking.command(name='post', description='Spawn the tasking menu now (no reset; sign-ups kept)')
+    @tasking.command(name='post', description='Spawn the tasking menus now (no reset; sign-ups kept)')
     @app_commands.guild_only()
-    @app_commands.describe(here='Post in this channel instead of the tasking channel, e.g. for testing',
+    @app_commands.describe(event='Only this post; default every event',
+                           here='Post in this channel instead of the tasking channel, e.g. for testing',
                            mention='Ping roles with the post (default: no)',
                            roles='Roles to ping, e.g. @Pilots @Hexe or their IDs. Default: pilot_roles from the yaml')
-    async def post_cmd(self, interaction: discord.Interaction, here: bool = False, mention: bool = False,
-                       roles: Optional[str] = None):
+    async def post_cmd(self, interaction: discord.Interaction, event: Optional[str] = None, here: bool = False,
+                       mention: bool = False, roles: Optional[str] = None):
         await interaction.response.defer(ephemeral=True)
         if await self.deny(interaction):
             return
+        keys = [e['key'] for e in self.events()]
+        if event:
+            key = await self.pick_event(interaction, event)
+            if key is None:
+                return
+            keys = [key]
         channel = interaction.channel if here else self.channel()
         if not channel:
             await interaction.followup.send("Set `channel` in jsh_tasking.yaml or use `here: True`.",
@@ -468,13 +637,13 @@ class Tasking(Plugin):
                                             ephemeral=True)
             return
         try:
-            msg = await self.post(channel)
+            links = [(await self.post(key, channel)).jump_url for key in keys]
             if mention:
                 await self.ping(wanted, channel)
         except discord.Forbidden:
             await interaction.followup.send(f"I can't post in {channel.mention}.", ephemeral=True)
             return
-        await interaction.followup.send(f"Posted: {msg.jump_url}"
+        await interaction.followup.send(f"Posted: {' '.join(links)}"
                                         + (f" — pinged {model.role_mentions(wanted)}" if mention else
                                            " — no one pinged"), ephemeral=True)
 
@@ -484,8 +653,8 @@ class Tasking(Plugin):
         await interaction.response.defer(ephemeral=True)
         if await self.deny(interaction):
             return
-        msg = await self.reset()
-        await interaction.followup.send(f"Posted: {msg.jump_url}" if msg else
+        posted = await self.reset()
+        await interaction.followup.send(f"Posted: {' '.join(m.jump_url for m in posted)}" if posted else
                                         "Not posted: check `channel` in jsh_tasking.yaml.", ephemeral=True)
 
     @tasking.command(name='ping', description='Send the Monday ping or Thursday reminder now')
@@ -498,6 +667,11 @@ class Tasking(Plugin):
             return
         await (self.ping(model.role_ids(roles) if roles else None) if which == 'ping' else self.remind())
         await interaction.followup.send("Sent.", ephemeral=True)
+
+    edit.autocomplete('event')(event_names)
+    details.autocomplete('event')(event_names)
+    choose.autocomplete('event')(event_names)
+    post_cmd.autocomplete('event')(event_names)
 
     # ---- persistent boards
     board = Group(name="tasking-board", description="Persistent messages in the tasking channel")
@@ -583,82 +757,169 @@ class Tasking(Plugin):
 # ------------------------------------------------------------------- views
 class TaskingView(discord.ui.View):
     """
-    Persistent: fixed custom_ids and no timeout, re-registered on start.
-    Row 0 aircraft, row 1 taskings, row 2 support roles + winglead,
-    row 3 status, row 4 intel links -- Discord's five rows, all used.
+    Persistent: fixed custom_ids per event and no timeout, re-registered on
+    start. Menus open privately with a Submit button, so nothing is saved
+    until the pilot says so.
     """
 
-    def __init__(self, plugin: Tasking, t: model.Tasking, intel: list[tuple[str, str]]):
+    def __init__(self, plugin: Tasking, event: str, intel: list[tuple[str, str]]):
         super().__init__(timeout=None)
-        self.plugin = plugin
-        modules = list(t.modules)[:25]
-        if modules:
-            aircraft = discord.ui.Select(custom_id=CID + 'aircraft', placeholder='Aircraft (one or more)',
-                                         min_values=0, max_values=len(modules), row=0,
-                                         options=[discord.SelectOption(label=m[:100], value=m[:100])
-                                                  for m in modules])
-            aircraft.callback = lambda i: plugin.signup(i, 'aircraft', aircraft.values)
-            self.add_item(aircraft)
-        if t.taskings:
-            task = discord.ui.Select(custom_id=CID + 'taskings', placeholder='Taskings (SEAD / DEAD / CAP / LOGI…)',
-                                     min_values=0, max_values=min(25, len(t.taskings)), row=1,
-                                     options=[discord.SelectOption(label=x[:100], value=x[:100])
-                                              for x in t.taskings[:25]])
-            task.callback = lambda i: plugin.signup(i, 'taskings', task.values)
-            self.add_item(task)
-        for n, role in enumerate(model.SUPPORT_ROLES):
-            button = discord.ui.Button(custom_id=f"{CID}support{n}", label=role,
-                                       style=discord.ButtonStyle.success, row=2)
-            button.callback = (lambda r: (lambda i: plugin.signup(i, 'support', r)))(role)
-            self.add_item(button)
-        lead = discord.ui.Button(custom_id=CID + 'winglead', label='Winglead',
-                                 style=discord.ButtonStyle.primary, row=2)
-        lead.callback = plugin.winglead_picker
+        cid = f"{CID}{event}:"
+        signup = discord.ui.Button(custom_id=cid + 'signup', label='Sign up / change aircraft',
+                                   style=discord.ButtonStyle.primary, row=0)
+        signup.callback = lambda i: plugin.aircraft_picker(i, event)
+        self.add_item(signup)
+        lead = discord.ui.Button(custom_id=cid + 'winglead', label='Winglead',
+                                 style=discord.ButtonStyle.primary, row=0)
+        lead.callback = lambda i: plugin.winglead_picker(i, event)
         self.add_item(lead)
-        for key, label, style in (('tentative', 'Tentative', discord.ButtonStyle.secondary),
+        for n, role in enumerate(model.SUPPORT_ROLES):
+            button = discord.ui.Button(custom_id=f"{cid}support{n}", label=role,
+                                       style=discord.ButtonStyle.success, row=1)
+            button.callback = (lambda r: (lambda i: plugin.signup(i, event, 'support', r)))(role)
+            self.add_item(button)
+        for key, label, style in (('unsure', 'Unsure', discord.ButtonStyle.secondary),
                                   ('declined', 'Declined', discord.ButtonStyle.secondary),
                                   ('withdraw', 'Withdraw', discord.ButtonStyle.danger)):
-            button = discord.ui.Button(custom_id=CID + key, label=label, style=style, row=3)
-            button.callback = (lambda k: (lambda i: plugin.signup(i, k)))(key)
+            button = discord.ui.Button(custom_id=cid + key, label=label, style=style, row=2)
+            button.callback = (lambda k: (lambda i: plugin.signup(i, event, k)))(key)
             self.add_item(button)
         for name, url in intel[:5]:
-            self.add_item(discord.ui.Button(label=name[:80], url=url, row=4))
+            self.add_item(discord.ui.Button(label=name[:80], url=url, row=3))
+
+
+def _select(placeholder: str, options: list[str], chosen: list[str], row: int,
+            max_values: Optional[int] = None) -> discord.ui.Select:
+    return discord.ui.Select(placeholder=placeholder[:150], min_values=0, row=row,
+                             max_values=max(1, min(max_values or len(options), len(options))),
+                             options=[discord.SelectOption(label=o[:100], value=o[:100], default=o in chosen)
+                                      for o in options[:25]])
+
+
+async def _keep(interaction: discord.Interaction) -> None:
+    """A menu changed: acknowledge without saving. Submit saves."""
+    await interaction.response.defer()
+
+
+class AircraftView(discord.ui.View):
+    """Step 1: fixed-wing and rotary-wing menus, then Submit."""
+
+    def __init__(self, plugin: Tasking, event: str, t: model.Tasking, mine: list[str],
+                 current: dict[str, list[str]]):
+        super().__init__(timeout=600)
+        self.plugin, self.event, self.t, self.current = plugin, event, t, current
+        self.picked = {'fw': [m for m in mine if m in t.fixed_wing],
+                       'rw': [m for m in mine if m in t.rotary_wing and m not in t.fixed_wing]}
+        for key, options, label, row in (('fw', t.fixed_wing, 'Fixed wing', 0),
+                                         ('rw', [m for m in t.rotary_wing if m not in t.fixed_wing],
+                                          'Rotary wing', 1)):
+            if not options:
+                continue
+            select = _select(f'{label} (up to {model.MAX_AIRCRAFT} in all)', options, self.picked[key], row,
+                             model.MAX_AIRCRAFT)
+
+            async def changed(interaction: discord.Interaction, k=key, s=select):
+                self.picked[k] = list(s.values)
+                await _keep(interaction)
+            select.callback = changed
+            self.add_item(select)
+        submit = discord.ui.Button(label='Submit', style=discord.ButtonStyle.success, row=2)
+        submit.callback = self.submit
+        self.add_item(submit)
+
+    async def submit(self, interaction: discord.Interaction):
+        chosen = [m for m in self.t.aircraft if m in self.picked['fw'] + self.picked['rw']]
+        if len(chosen) > model.MAX_AIRCRAFT:
+            await interaction.response.send_message(
+                f"Pick at most {model.MAX_AIRCRAFT} aircraft (you picked {len(chosen)}).", ephemeral=True)
+            return
+        if not chosen or not self.t.taskings:
+            await interaction.response.edit_message(content="Saved.", view=None)
+            await self.plugin.signup(interaction, self.event, 'aircraft', {m: [] for m in chosen})
+            return
+        await interaction.response.edit_message(
+            content="Now the taskings for each aircraft, then **Submit**.",
+            view=AircraftTaskingView(self.plugin, self.event, self.t, chosen, self.current))
+        self.stop()
+
+
+class AircraftTaskingView(discord.ui.View):
+    """Step 2: one tasking menu per chosen aircraft, then Submit."""
+
+    def __init__(self, plugin: Tasking, event: str, t: model.Tasking, aircraft: list[str],
+                 current: dict[str, list[str]]):
+        super().__init__(timeout=600)
+        self.plugin, self.event = plugin, event
+        self.picked = {a: [x for x in current.get(a, []) if x in t.taskings] for a in aircraft}
+        for row, aircraft_name in enumerate(aircraft[:model.MAX_AIRCRAFT]):
+            select = _select(f'{aircraft_name}: taskings', t.taskings, self.picked[aircraft_name], row)
+
+            async def changed(interaction: discord.Interaction, a=aircraft_name, s=select):
+                self.picked[a] = list(s.values)
+                await _keep(interaction)
+            select.callback = changed
+            self.add_item(select)
+        submit = discord.ui.Button(label='Submit', style=discord.ButtonStyle.success, row=4)
+        submit.callback = self.submit
+        self.add_item(submit)
+
+    async def submit(self, interaction: discord.Interaction):
+        await interaction.response.edit_message(content="Saved.", view=None)
+        await self.plugin.signup(interaction, self.event, 'aircraft', self.picked)
+        self.stop()
 
 
 class WingleadView(discord.ui.View):
-    def __init__(self, plugin: Tasking, mine: list[str], leading: list[str]):
+    def __init__(self, plugin: Tasking, event: str, mine: list[str], leading: list[str]):
         super().__init__(timeout=300)
-        select = discord.ui.Select(placeholder='Taskings you lead (none = step down)', min_values=0,
-                                   max_values=len(mine),
-                                   options=[discord.SelectOption(label=t[:100], value=t[:100],
-                                                                 default=t in leading) for t in mine])
-        select.callback = lambda i: plugin.signup(i, 'winglead', select.values)
+        self.picked = list(leading)
+        select = _select('Taskings you lead (none = step down)', mine, leading, 0)
+
+        async def changed(interaction: discord.Interaction):
+            self.picked = list(select.values)
+            await _keep(interaction)
+        select.callback = changed
         self.add_item(select)
+        submit = discord.ui.Button(label='Submit', style=discord.ButtonStyle.success, row=1)
+
+        async def done(interaction: discord.Interaction):
+            await interaction.response.edit_message(content="Saved.", view=None)
+            await plugin.signup(interaction, event, 'winglead', self.picked)
+            self.stop()
+        submit.callback = done
+        self.add_item(submit)
 
 
 class ChooseView(discord.ui.View):
-    def __init__(self, plugin: Tasking, what: str, options: list[str], current: list[str]):
+    def __init__(self, plugin: Tasking, event: str, what: str, options: list[str], current: list[str]):
         super().__init__(timeout=300)
-        select = discord.ui.Select(placeholder=f'Pick {what}', min_values=0, max_values=len(options),
-                                   options=[discord.SelectOption(label=o[:100], value=o[:100],
-                                                                 default=o in current) for o in options])
+        self.picked = [o for o in options if o in current]
+        select = _select(f"Pick {what.replace('_', ' ')}", options, current, 0)
 
-        async def chosen(interaction: discord.Interaction):
-            await interaction.response.defer(ephemeral=True)
-            # Keep the config's order, not the click order.
-            picked = [o for o in options if o in select.values]
-            await plugin.save_body({what: picked}, interaction.user.id)
-            await plugin.refresh()
-            await interaction.followup.send(f"{what.capitalize()}: {', '.join(picked) or 'none'}.",
-                                            ephemeral=True)
-        select.callback = chosen
+        async def changed(interaction: discord.Interaction):
+            self.picked = list(select.values)
+            await _keep(interaction)
+        select.callback = changed
         self.add_item(select)
+        submit = discord.ui.Button(label='Submit', style=discord.ButtonStyle.success, row=1)
+
+        async def done(interaction: discord.Interaction):
+            await interaction.response.edit_message(content="Saved.", view=None)
+            # Keep the config's order, not the click order.
+            picked = [o for o in options if o in self.picked]
+            await plugin.save_body(event, {what: picked}, interaction.user.id)
+            await plugin.refresh(event)
+            await interaction.followup.send(f"{what.replace('_', ' ').capitalize()}: {', '.join(picked) or 'none'}.",
+                                            ephemeral=True)
+            self.stop()
+        submit.callback = done
+        self.add_item(submit)
 
 
 class BriefingModal(discord.ui.Modal, title='Edit briefing'):
-    def __init__(self, plugin: Tasking, t: model.Tasking):
+    def __init__(self, plugin: Tasking, event: str, t: model.Tasking):
         super().__init__()
-        self.plugin = plugin
+        self.plugin, self.event = plugin, event
         self.fields_ = {}
         for key, label, style, limit in (('title', 'Title', discord.TextStyle.short, 256),
                                          ('subtitle', 'Subtitle (e.g. Fulda Gap, 1972)', discord.TextStyle.short, 256),
@@ -672,8 +933,8 @@ class BriefingModal(discord.ui.Modal, title='Edit briefing'):
 
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-        await self.plugin.save_body({k: v.value for k, v in self.fields_.items()}, interaction.user.id)
-        await self.plugin.refresh()
+        await self.plugin.save_body(self.event, {k: v.value for k, v in self.fields_.items()}, interaction.user.id)
+        await self.plugin.refresh(self.event)
         await interaction.followup.send("Briefing updated; it carries over to next week.", ephemeral=True)
 
 

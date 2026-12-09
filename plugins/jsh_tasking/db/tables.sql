@@ -1,6 +1,6 @@
--- The tasking itself: one row. Carried over every week until an admin edits it.
+-- One row per event (Friday, Sunday, ...). Carried over every week until an admin edits it.
 CREATE TABLE IF NOT EXISTS jsh_tasking_state (
-    id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    event TEXT PRIMARY KEY,
     week DATE,
     body JSONB NOT NULL DEFAULT '{}'::jsonb,
     markers JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -9,34 +9,40 @@ CREATE TABLE IF NOT EXISTS jsh_tasking_state (
     updated_by BIGINT,
     updated_at TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
 );
--- Sign-ups, per week. A new week starts empty.
+-- Sign-ups, per week and event. A new week starts empty.
+-- `tentative` is shown as "Unsure"; `taskings` is unused since 1.2 (see roles).
 CREATE TABLE IF NOT EXISTS jsh_tasking_pilots (
     week DATE NOT NULL,
+    event TEXT NOT NULL DEFAULT '',
     discord_id BIGINT NOT NULL,
     name TEXT NOT NULL,
     taskings TEXT[] NOT NULL DEFAULT '{}',
     tentative BOOLEAN NOT NULL DEFAULT FALSE,
     declined BOOLEAN NOT NULL DEFAULT FALSE,
-    PRIMARY KEY (week, discord_id)
+    PRIMARY KEY (week, event, discord_id)
 );
+-- One row per aircraft or support role, with the taskings flown in it.
 CREATE TABLE IF NOT EXISTS jsh_tasking_roles (
     week DATE NOT NULL,
+    event TEXT NOT NULL DEFAULT '',
     discord_id BIGINT NOT NULL,
     role TEXT NOT NULL,
-    PRIMARY KEY (week, discord_id, role),
-    FOREIGN KEY (week, discord_id) REFERENCES jsh_tasking_pilots (week, discord_id)
+    taskings TEXT[] NOT NULL DEFAULT '{}',
+    PRIMARY KEY (week, event, discord_id, role),
+    FOREIGN KEY (week, event, discord_id) REFERENCES jsh_tasking_pilots (week, event, discord_id)
         ON UPDATE CASCADE ON DELETE CASCADE
 );
--- One winglead per tasking (SEAD, CAP, ...) per week.
+-- One winglead per tasking (SEAD, CAP, ...) per event per week.
 CREATE TABLE IF NOT EXISTS jsh_tasking_leads (
     week DATE NOT NULL,
+    event TEXT NOT NULL DEFAULT '',
     tasking TEXT NOT NULL,
     discord_id BIGINT NOT NULL,
-    PRIMARY KEY (week, tasking),
-    FOREIGN KEY (week, discord_id) REFERENCES jsh_tasking_pilots (week, discord_id)
+    PRIMARY KEY (week, event, tasking),
+    FOREIGN KEY (week, event, discord_id) REFERENCES jsh_tasking_pilots (week, event, discord_id)
         ON UPDATE CASCADE ON DELETE CASCADE
 );
--- Persistent messages, reposted above the tasking on every weekly reset.
+-- Persistent messages, reposted above the taskings on every weekly reset.
 CREATE TABLE IF NOT EXISTS jsh_tasking_boards (
     id SERIAL PRIMARY KEY,
     title TEXT NOT NULL,

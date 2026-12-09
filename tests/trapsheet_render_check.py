@@ -134,7 +134,7 @@ got = words("_LOIC_ _LOAR_ _EGIW_ [BC]")
 check("live trap: low in close, a lot", got.get('In close') == ['Low (a lot!)'], str(got))
 check("live trap: eased gun in the wires",
       got.get('In the wires') == ['Eased gun (cut throttle on touchdown) (a lot!)'], str(got))
-check("live trap: ball call ignored", got.get('Ball call') == ['Ignored'], str(got))
+check("live trap: no ball call section (AIRBOSS-only)", 'Ball call' not in got, str(got))
 
 got = words("(LUL)IM LULIC LULAR LOAW")   # TacticalPaddles, F-14B wave-off
 check("TP: a little lined up left in the middle",

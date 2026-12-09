@@ -178,7 +178,7 @@ eq("an ungraded pass is cut at touchdown too", sheet.plotted(AIR + TAIL, None), 
 # --------------------------------------------------------------- details
 eq("the LSO comment after the grade, without the wire",
    sheet.details_of("LSO: GRADE:C :  _LOIC_  _LOAR_  WIRE# 2 _EGIW_ [BC]"),
-   "_LOIC_ _LOAR_ _EGIW_ [BC]")
+   "_LOIC_ _LOAR_ _EGIW_")
 eq("a no-count's prose survives details_of",
    sheet.details_of("LSO: GRADE: NC : No proper communications"),
    "No proper communications")

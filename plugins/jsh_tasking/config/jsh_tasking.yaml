@@ -36,5 +36,5 @@ DEFAULT:
 
   # What /tasking choose offers. Pick per week; the choice carries over.
   missions: [Black Horse 02, Egypt Went Rogue]
-  modules: [A-4C, F-4E Pilot, F-4E RIO, F-5, F-100D, Mirage F1CE]   # max 22
-  taskings: [SEAD, CAP, Strike, CAS, Escort, Recon]
+  modules: [A-4C, F-4E Pilot, F-4E RIO, F-5, F-100D, Mirage F1CE]   # max 25
+  taskings: [SEAD, DEAD, CAP, Strike, CAS, Escort, Recon, LOGI, CSAR, AAR]

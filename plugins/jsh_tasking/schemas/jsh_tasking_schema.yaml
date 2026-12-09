@@ -146,7 +146,7 @@ mapping:
       modules:
         type: seq
         nullable: false
-        desc: Modules /tasking choose offers (max 22; GCI, Blue Tactical Commander and Package Planner are added).
+        desc: Aircraft /tasking choose offers (max 25). GCI, Blue Tactical Commander and Package Planner are separate buttons.
         example: "[A-4C, F-5]"
         sequence:
           - type: str
@@ -156,8 +156,8 @@ mapping:
       taskings:
         type: seq
         nullable: false
-        desc: DCS taskings a pilot can pick (max 25). Winglead is one per tasking.
-        example: "[SEAD, CAP, Strike]"
+        desc: DCS taskings a pilot can pick, one or more (max 25). Winglead is one pilot per tasking.
+        example: "[SEAD, DEAD, CAP, Strike, LOGI]"
         sequence:
           - type: str
             nullable: false

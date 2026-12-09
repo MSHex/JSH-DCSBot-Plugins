@@ -21,10 +21,13 @@ reminder more than `grace_hours` late is skipped.
 
 ## The tasking message
 
-- **Sign up as…** — one or more of the chosen modules plus GCI, Blue Tactical
-  Commander and Package Planner. Choosing again replaces your roles.
-- **DCS tasking** — SEAD / CAP / Strike / …, shown after your name.
-- **Winglead** — one per tasking per week; press again to step down.
+- **Aircraft** — one or more of the chosen modules. Choosing again replaces them.
+- **Taskings** — one or more of SEAD / DEAD / CAP / Strike / LOGI / …, shown
+  after your name: `Curse [SEAD★/DEAD]`.
+- **GCI**, **Blue Tactical Commander**, **Package Planner** — toggle buttons,
+  combinable with aircraft.
+- **Winglead** — opens a picker of your taskings; one winglead per tasking per
+  week. Untick to step down.
 - **Tentative**, **Declined**, **Withdraw**.
 - Link buttons for the intel channel and `intel_links` (5 at most).
 
@@ -62,6 +65,6 @@ Everything an admin changes is kept until an admin changes it again.
 ## Limits
 
 Discord allows 5 component rows per message and 25 embed fields, so modules
-are capped at 22 (the 3 support roles share the menu), modules nobody has
+and taskings are capped at 25 each, modules nobody has
 picked are left out of the embed, and an over-long briefing is shortened
 before any sign-up is.

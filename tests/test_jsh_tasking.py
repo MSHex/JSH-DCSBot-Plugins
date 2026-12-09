@@ -44,8 +44,8 @@ def board(**kw):
     t = model.Tasking(title='BLACK HORSE 02', modules=['A-4C', 'F-5', 'F-100D'],
                       taskings=['SEAD', 'CAP'], **kw)
     pilots = [
-        model.Pilot(1, 'Curse', ['A-4C', 'GCI'], 'SEAD', tentative=True),
-        model.Pilot(2, 'Papa', ['A-4C'], 'CAP'),
+        model.Pilot(1, 'Curse', ['A-4C', 'GCI'], ['SEAD'], tentative=True),
+        model.Pilot(2, 'Papa', ['A-4C'], ['CAP']),
         model.Pilot(3, 'Kite', [], declined=True),
     ]
     return t, pilots
@@ -59,9 +59,17 @@ class TestEmbed:
     def test_markers_and_winglead(self):
         t, pilots = board()
         f = as_dict(model.fields(t, pilots, {'SEAD': 1}, {}, []))
-        assert f['A-4C (2)'] == 'Curse [SEAD] ★ * +\nPapa [CAP]'
-        assert f['GCI (1)'] == 'Curse [SEAD] ★ * +'
+        assert f['A-4C (2)'] == 'Curse [SEAD★] * +\nPapa [CAP]'
+        assert f['GCI (1)'] == 'Curse [SEAD★] * +'
         assert 'SEAD: Curse' in f['Taskings / Winglead ★'] and 'CAP: —' in f['Taskings / Winglead ★']
+
+    def test_several_taskings_and_aircraft(self):
+        t = model.Tasking(modules=['F-16C', 'F/A-18C'], taskings=['SEAD', 'DEAD', 'LOGI'])
+        p = model.Pilot(1, 'Curse', ['F-16C', 'F/A-18C'], ['SEAD', 'DEAD'])
+        f = as_dict(model.fields(t, [p], {'DEAD': 1}, {}, []))
+        assert f['F-16C (1)'] == 'Curse [SEAD/DEAD★] +'
+        assert f['F/A-18C (1)'] == 'Curse [SEAD/DEAD★] +'
+        assert f['Taskings / Winglead ★'] == 'SEAD: —\nDEAD: Curse\nLOGI: —'
 
     def test_custom_markers(self):
         t, pilots = board()
@@ -88,8 +96,8 @@ class TestEmbed:
         assert f['Intel'] == '[Intel](https://x)'
 
     def test_never_more_than_25_fields(self):
-        t = model.Tasking(modules=[f'M{i}' for i in range(22)], taskings=['SEAD'], missions=['x'], time=1)
-        pilots = [model.Pilot(i, f'p{i}', [f'M{i}'], tentative=True) for i in range(22)]
+        t = model.Tasking(modules=[f'M{i}' for i in range(25)], taskings=['SEAD'], missions=['x'], time=1)
+        pilots = [model.Pilot(i, f'p{i}', [f'M{i}'], tentative=True) for i in range(25)]
         pilots.append(model.Pilot(99, 'd', [], declined=True))
         flds = model.fields(t, pilots, {}, {}, [('a', 'b')])
         assert len(flds) <= 25

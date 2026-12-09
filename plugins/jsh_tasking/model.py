@@ -68,18 +68,18 @@ class Pilot:
     discord_id: int
     name: str
     roles: list[str] = field(default_factory=list)
-    tasking: Optional[str] = None
+    taskings: list[str] = field(default_factory=list)
     tentative: bool = False
     declined: bool = False
 
 
 def label(p: Pilot, markers: dict, leads: dict[str, int]) -> str:
-    """'Curse [SEAD] ★ * +' -- name, tasking, then the markers that apply."""
+    """'Curse [SEAD★/DEAD] * +' -- name, taskings (winglead marked on the
+    one led), then the markers that apply."""
     text = p.name
-    if p.tasking:
-        text += f" [{p.tasking}]"
-    if p.tasking and leads.get(p.tasking) == p.discord_id:
-        text += f" {markers['winglead']}"
+    if p.taskings:
+        text += " [" + "/".join(t + (markers['winglead'] if leads.get(t) == p.discord_id else '')
+                               for t in p.taskings) + "]"
     if p.tentative:
         text += f" {markers['tentative']}"
     if len(p.roles) > 1:

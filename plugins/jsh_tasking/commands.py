@@ -85,7 +85,7 @@ class Tasking(Plugin):
     def defaults(self) -> dict:
         cfg = self.cfg()
         return {'title': cfg.get('title', 'Weekly Tasking'),
-                'modules': list(cfg.get('modules') or [])[:22],
+                'modules': list(cfg.get('modules') or [])[:25],
                 'taskings': list(cfg.get('taskings') or [])[:25]}
 
     def markers(self, state: dict) -> dict:
@@ -104,7 +104,7 @@ class Tasking(Plugin):
                 FROM jsh_tasking_pilots p
                 LEFT JOIN jsh_tasking_roles r ON r.week = p.week AND r.discord_id = p.discord_id
                 WHERE p.week = %(w)s GROUP BY p.week, p.discord_id ORDER BY p.name""", {'w': week})
-            pilots = [model.Pilot(r['discord_id'], r['name'], list(r['roles']), r['tasking'],
+            pilots = [model.Pilot(r['discord_id'], r['name'], list(r['roles']), list(r['taskings']),
                                   r['tentative'], r['declined']) for r in await cur.fetchall()]
             cur = await conn.execute("SELECT tasking, discord_id FROM jsh_tasking_leads WHERE week = %(w)s",
                                      {'w': week})
@@ -148,6 +148,18 @@ class Tasking(Plugin):
             self.bot.add_view(view, message_id=message.id)
 
     # --------------------------------------------------------------- signups
+    async def winglead_picker(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        state = await self.state()
+        pilots, leads = await self.pilots(state['week']) if state['week'] else ([], {})
+        me = next((p for p in pilots if p.discord_id == interaction.user.id), None)
+        if not me or not me.taskings:
+            await interaction.followup.send("Pick your taskings first; winglead is per tasking.", ephemeral=True)
+            return
+        await interaction.followup.send("Which of your taskings do you lead?", ephemeral=True,
+                                        view=WingleadView(self, me.taskings,
+                                                          [t for t in me.taskings if leads.get(t) == me.discord_id]))
+
     async def signup(self, interaction: discord.Interaction, action: str, value=None) -> None:
         await interaction.response.defer(ephemeral=True)
         state = await self.state()
@@ -165,40 +177,56 @@ class Tasking(Plugin):
                         ON CONFLICT (week, discord_id) DO UPDATE SET name = excluded.name""",
                                        {'w': week, 'u': uid, 'n': name})
                 p = {'w': week, 'u': uid}
-                if action == 'roles':
-                    await conn.execute("DELETE FROM jsh_tasking_roles WHERE week=%(w)s AND discord_id=%(u)s", p)
+                if action == 'aircraft':
+                    # Replaces the aircraft only; GCI / BTC / Planner are toggled separately.
+                    await conn.execute("DELETE FROM jsh_tasking_roles WHERE week=%(w)s AND discord_id=%(u)s "
+                                       "AND role <> ALL(%(s)s)", {**p, 's': model.SUPPORT_ROLES})
                     for role in value:
-                        await conn.execute("INSERT INTO jsh_tasking_roles VALUES (%(w)s, %(u)s, %(r)s)",
-                                           {**p, 'r': role})
+                        await conn.execute("INSERT INTO jsh_tasking_roles VALUES (%(w)s, %(u)s, %(r)s) "
+                                           "ON CONFLICT DO NOTHING", {**p, 'r': role})
                     await conn.execute("UPDATE jsh_tasking_pilots SET declined=FALSE "
                                        "WHERE week=%(w)s AND discord_id=%(u)s", p)
-                    reply = f"Signed up as: {', '.join(value)}."
-                elif action == 'tasking':
-                    await conn.execute("DELETE FROM jsh_tasking_leads WHERE week=%(w)s AND discord_id=%(u)s "
-                                       "AND tasking <> %(t)s", {**p, 't': value})
-                    await conn.execute("UPDATE jsh_tasking_pilots SET tasking=%(t)s, declined=FALSE "
-                                       "WHERE week=%(w)s AND discord_id=%(u)s", {**p, 't': value})
-                    reply = f"Tasking set to {value}."
-                elif action == 'winglead':
-                    cur = await conn.execute("SELECT tasking FROM jsh_tasking_pilots "
-                                             "WHERE week=%(w)s AND discord_id=%(u)s", p)
-                    tasking = (await cur.fetchone())[0]
-                    if not tasking:
-                        reply = "Pick a tasking first; winglead is per tasking."
+                    reply = f"Aircraft: {', '.join(value) or 'none'}."
+                elif action == 'support':
+                    cur = await conn.execute("DELETE FROM jsh_tasking_roles WHERE week=%(w)s AND discord_id=%(u)s "
+                                             "AND role=%(r)s RETURNING role", {**p, 'r': value})
+                    if await cur.fetchone():
+                        reply = f"Removed from {value}."
                     else:
-                        cur = await conn.execute("SELECT discord_id FROM jsh_tasking_leads "
-                                                 "WHERE week=%(w)s AND tasking=%(t)s", {**p, 't': tasking})
-                        row = await cur.fetchone()
-                        if row and row[0] == uid:
-                            await conn.execute("DELETE FROM jsh_tasking_leads WHERE week=%(w)s AND tasking=%(t)s",
-                                               {**p, 't': tasking})
-                            reply = f"You are no longer winglead for {tasking}."
-                        elif row:
-                            reply = f"{tasking} already has a winglead (<@{row[0]}>)."
+                        await conn.execute("INSERT INTO jsh_tasking_roles VALUES (%(w)s, %(u)s, %(r)s)",
+                                           {**p, 'r': value})
+                        await conn.execute("UPDATE jsh_tasking_pilots SET declined=FALSE "
+                                           "WHERE week=%(w)s AND discord_id=%(u)s", p)
+                        reply = f"Signed up as {value}."
+                elif action == 'taskings':
+                    await conn.execute("DELETE FROM jsh_tasking_leads WHERE week=%(w)s AND discord_id=%(u)s "
+                                       "AND tasking <> ALL(%(t)s)", {**p, 't': value})
+                    await conn.execute("UPDATE jsh_tasking_pilots SET taskings=%(t)s, declined=FALSE "
+                                       "WHERE week=%(w)s AND discord_id=%(u)s", {**p, 't': value})
+                    reply = f"Taskings: {', '.join(value) or 'none'}."
+                elif action == 'winglead':
+                    # value: the taskings this pilot wants to lead (from WingleadView).
+                    cur = await conn.execute("SELECT taskings FROM jsh_tasking_pilots "
+                                             "WHERE week=%(w)s AND discord_id=%(u)s", p)
+                    mine = (await cur.fetchone())[0] or []
+                    await conn.execute("DELETE FROM jsh_tasking_leads WHERE week=%(w)s AND discord_id=%(u)s "
+                                       "AND tasking <> ALL(%(t)s)", {**p, 't': value})
+                    took, taken = [], []
+                    for t in value:
+                        if t not in mine:
+                            continue
+                        cur = await conn.execute("INSERT INTO jsh_tasking_leads VALUES (%(w)s, %(t)s, %(u)s) "
+                                                 "ON CONFLICT (week, tasking) DO NOTHING RETURNING tasking",
+                                                 {**p, 't': t})
+                        if await cur.fetchone():
+                            took.append(t)
                         else:
-                            await conn.execute("INSERT INTO jsh_tasking_leads VALUES (%(w)s, %(t)s, %(u)s)",
-                                               {**p, 't': tasking})
-                            reply = f"You are winglead for {tasking}."
+                            cur = await conn.execute("SELECT discord_id FROM jsh_tasking_leads "
+                                                     "WHERE week=%(w)s AND tasking=%(t)s", {**p, 't': t})
+                            holder = (await cur.fetchone())[0]
+                            (took if holder == uid else taken).append(t if holder == uid else f"{t} (<@{holder}>)")
+                    reply = (f"Winglead for: {', '.join(took) or 'none'}."
+                             + (f" Already led: {', '.join(taken)}." if taken else ''))
                 elif action == 'tentative':
                     cur = await conn.execute("UPDATE jsh_tasking_pilots SET tentative = NOT tentative, "
                                              "declined=FALSE WHERE week=%(w)s AND discord_id=%(u)s "
@@ -208,7 +236,7 @@ class Tasking(Plugin):
                     await conn.execute("DELETE FROM jsh_tasking_roles WHERE week=%(w)s AND discord_id=%(u)s", p)
                     await conn.execute("DELETE FROM jsh_tasking_leads WHERE week=%(w)s AND discord_id=%(u)s", p)
                     await conn.execute("UPDATE jsh_tasking_pilots SET declined=TRUE, tentative=FALSE, "
-                                       "tasking=NULL WHERE week=%(w)s AND discord_id=%(u)s", p)
+                                       "taskings='{}' WHERE week=%(w)s AND discord_id=%(u)s", p)
                     reply = "Marked as declined."
                 elif action == 'withdraw':
                     await conn.execute("DELETE FROM jsh_tasking_pilots WHERE week=%(w)s AND discord_id=%(u)s", p)
@@ -360,8 +388,7 @@ class Tasking(Plugin):
         await interaction.response.defer(ephemeral=True)
         if await self.deny(interaction):
             return
-        cap = 22 if what == 'modules' else 25       # modules share the menu with 3 support roles
-        options = list(self.cfg().get(what) or [])[:cap]
+        options = list(self.cfg().get(what) or [])[:25]
         if not options:
             await interaction.followup.send(f"No `{what}` listed in jsh_tasking.yaml.", ephemeral=True)
             return
@@ -485,32 +512,58 @@ class Tasking(Plugin):
 
 # ------------------------------------------------------------------- views
 class TaskingView(discord.ui.View):
-    """Persistent: fixed custom_ids and no timeout, re-registered on start."""
+    """
+    Persistent: fixed custom_ids and no timeout, re-registered on start.
+    Row 0 aircraft, row 1 taskings, row 2 support roles + winglead,
+    row 3 status, row 4 intel links -- Discord's five rows, all used.
+    """
 
     def __init__(self, plugin: Tasking, t: model.Tasking, intel: list[tuple[str, str]]):
         super().__init__(timeout=None)
         self.plugin = plugin
-        roles = (list(t.modules)[:22] + model.SUPPORT_ROLES)
-        signup = discord.ui.Select(custom_id=CID + 'roles', placeholder='Sign up as… (pick one or more)',
-                                   min_values=1, max_values=len(roles), row=0,
-                                   options=[discord.SelectOption(label=r[:100], value=r[:100]) for r in roles])
-        signup.callback = lambda i: plugin.signup(i, 'roles', signup.values)
-        self.add_item(signup)
+        modules = list(t.modules)[:25]
+        if modules:
+            aircraft = discord.ui.Select(custom_id=CID + 'aircraft', placeholder='Aircraft (one or more)',
+                                         min_values=0, max_values=len(modules), row=0,
+                                         options=[discord.SelectOption(label=m[:100], value=m[:100])
+                                                  for m in modules])
+            aircraft.callback = lambda i: plugin.signup(i, 'aircraft', aircraft.values)
+            self.add_item(aircraft)
         if t.taskings:
-            task = discord.ui.Select(custom_id=CID + 'tasking', placeholder='DCS tasking (SEAD / CAP / Strike…)',
-                                     row=1, options=[discord.SelectOption(label=x[:100], value=x[:100])
-                                                     for x in t.taskings[:25]])
-            task.callback = lambda i: plugin.signup(i, 'tasking', task.values[0])
+            task = discord.ui.Select(custom_id=CID + 'taskings', placeholder='Taskings (SEAD / DEAD / CAP / LOGI…)',
+                                     min_values=0, max_values=min(25, len(t.taskings)), row=1,
+                                     options=[discord.SelectOption(label=x[:100], value=x[:100])
+                                              for x in t.taskings[:25]])
+            task.callback = lambda i: plugin.signup(i, 'taskings', task.values)
             self.add_item(task)
-        for key, label, style in (('winglead', 'Winglead', discord.ButtonStyle.primary),
-                                  ('tentative', 'Tentative', discord.ButtonStyle.secondary),
+        for n, role in enumerate(model.SUPPORT_ROLES):
+            button = discord.ui.Button(custom_id=f"{CID}support{n}", label=role,
+                                       style=discord.ButtonStyle.success, row=2)
+            button.callback = (lambda r: (lambda i: plugin.signup(i, 'support', r)))(role)
+            self.add_item(button)
+        lead = discord.ui.Button(custom_id=CID + 'winglead', label='Winglead',
+                                 style=discord.ButtonStyle.primary, row=2)
+        lead.callback = plugin.winglead_picker
+        self.add_item(lead)
+        for key, label, style in (('tentative', 'Tentative', discord.ButtonStyle.secondary),
                                   ('declined', 'Declined', discord.ButtonStyle.secondary),
                                   ('withdraw', 'Withdraw', discord.ButtonStyle.danger)):
-            button = discord.ui.Button(custom_id=CID + key, label=label, style=style, row=2)
+            button = discord.ui.Button(custom_id=CID + key, label=label, style=style, row=3)
             button.callback = (lambda k: (lambda i: plugin.signup(i, k)))(key)
             self.add_item(button)
         for name, url in intel[:5]:
-            self.add_item(discord.ui.Button(label=name[:80], url=url, row=3))
+            self.add_item(discord.ui.Button(label=name[:80], url=url, row=4))
+
+
+class WingleadView(discord.ui.View):
+    def __init__(self, plugin: Tasking, mine: list[str], leading: list[str]):
+        super().__init__(timeout=300)
+        select = discord.ui.Select(placeholder='Taskings you lead (none = step down)', min_values=0,
+                                   max_values=len(mine),
+                                   options=[discord.SelectOption(label=t[:100], value=t[:100],
+                                                                 default=t in leading) for t in mine])
+        select.callback = lambda i: plugin.signup(i, 'winglead', select.values)
+        self.add_item(select)
 
 
 class ChooseView(discord.ui.View):

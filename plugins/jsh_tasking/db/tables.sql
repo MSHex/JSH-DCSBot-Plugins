@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS jsh_tasking_pilots (
     week DATE NOT NULL,
     discord_id BIGINT NOT NULL,
     name TEXT NOT NULL,
-    tasking TEXT,
+    taskings TEXT[] NOT NULL DEFAULT '{}',
     tentative BOOLEAN NOT NULL DEFAULT FALSE,
     declined BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (week, discord_id)

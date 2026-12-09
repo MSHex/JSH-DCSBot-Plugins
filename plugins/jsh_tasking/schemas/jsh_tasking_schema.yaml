@@ -1,0 +1,165 @@
+# One board for the whole community, so DEFAULT only, run by the master node.
+type: map
+nullable: false
+mapping:
+  DEFAULT:
+    type: map
+    nullable: false
+    desc: The weekly tasking board. Read from DEFAULT only.
+    mapping:
+      enabled:
+        type: bool
+        nullable: false
+        desc: Run the board and its schedule.
+        example: "true"
+      channel:
+        type: int
+        nullable: false
+        desc: The dedicated tasking channel. It is cleared on every weekly reset.
+        example: "1234567890123456789"
+      read_only:
+        type: bool
+        nullable: false
+        desc: Deny @everyone Send Messages in the channel on each reset (needs Manage Permissions).
+        example: "true"
+      pilot_role:
+        type: int
+        nullable: false
+        desc: Role pinged by the Monday ping.
+        example: "1234567890123456789"
+      admins:
+        type: seq
+        nullable: false
+        desc: Discord user IDs allowed to edit the tasking and boards.
+        example: "[123456789012345678]"
+        sequence:
+          - type: int
+            nullable: false
+            desc: A Discord user ID.
+            example: "123456789012345678"
+      admin_roles:
+        type: seq
+        nullable: false
+        desc: Role names whose members may edit too.
+        example: "[DCS Admin]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: A role name.
+            example: DCS Admin
+      title:
+        type: str
+        nullable: false
+        desc: Default embed title, used until /tasking edit sets one.
+        example: Weekly Tasking
+      colour:
+        type: int
+        nullable: false
+        desc: Embed colour as an integer.
+        example: "3447003"
+      reset:
+        type: str
+        nullable: false
+        pattern: '(?i)^(MON|TUE|WED|THU|FRI|SAT|SUN) \d{1,2}:\d{2}$'
+        desc: Weekly reset (UTC). A missed reset is caught up when the bot starts.
+        example: MON 00:00
+      ping:
+        type: str
+        nullable: false
+        pattern: '(?i)^(MON|TUE|WED|THU|FRI|SAT|SUN) \d{1,2}:\d{2}$'
+        desc: Weekly pilot-role ping (UTC). Omit for none.
+        example: MON 19:00
+      reminder:
+        type: str
+        nullable: false
+        pattern: '(?i)^(MON|TUE|WED|THU|FRI|SAT|SUN) \d{1,2}:\d{2}$'
+        desc: Weekly reminder that mentions everyone signed up or tentative (UTC). Omit for none.
+        example: THU 19:00
+      grace_hours:
+        type: float
+        nullable: false
+        desc: A ping or reminder later than this (bot was down) is skipped.
+        example: "6"
+      keep_weeks:
+        type: int
+        nullable: false
+        range: {min: 1}
+        desc: Weeks of sign-up history kept.
+        example: "8"
+      markers:
+        type: map
+        nullable: false
+        desc: Marker text or emoji. /tasking marker overrides these.
+        example: "{tentative: '*', multiple: '+', winglead: '★'}"
+        mapping:
+          tentative:
+            type: str
+            nullable: false
+            desc: Shown after a tentative pilot.
+            example: "*"
+          multiple:
+            type: str
+            nullable: false
+            desc: Shown after a pilot with more than one role.
+            example: "+"
+          winglead:
+            type: str
+            nullable: false
+            desc: Shown after a tasking's winglead.
+            example: "★"
+      intel_channel:
+        type: int
+        nullable: false
+        desc: Intel channel, linked by a button and in the embed.
+        example: "1234567890123456789"
+      intel_links:
+        type: seq
+        nullable: false
+        desc: Extra intel links (website etc.). Up to 4 with an intel channel, 5 without.
+        example: "[{label: Egypt Went Rogue Intel, url: 'https://example.com'}]"
+        sequence:
+          - type: map
+            nullable: false
+            desc: One link.
+            example: "{label: Intel, url: 'https://example.com'}"
+            mapping:
+              label:
+                type: str
+                nullable: false
+                desc: Button text.
+                example: Egypt Went Rogue Intel
+              url:
+                type: str
+                nullable: false
+                desc: Link target.
+                example: https://example.com/intel
+      missions:
+        type: seq
+        nullable: false
+        desc: Missions /tasking choose offers (max 25).
+        example: "[Black Horse 02]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: A mission name.
+            example: Black Horse 02
+      modules:
+        type: seq
+        nullable: false
+        desc: Modules /tasking choose offers (max 22; GCI, Blue Tactical Commander and Package Planner are added).
+        example: "[A-4C, F-5]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: A module or seat.
+            example: F-4E Pilot
+      taskings:
+        type: seq
+        nullable: false
+        desc: DCS taskings a pilot can pick (max 25). Winglead is one per tasking.
+        example: "[SEAD, CAP, Strike]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: A tasking.
+            example: SEAD

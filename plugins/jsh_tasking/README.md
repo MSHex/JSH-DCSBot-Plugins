@@ -1,0 +1,67 @@
+# jsh_tasking
+
+A weekly tasking board in a dedicated, read-only Discord channel, modelled on
+the "BLACK HORSE 02" event post: an admin-written briefing, sign-ups by module
+or support role, a DCS tasking and winglead per pilot, intel links, persistent
+extra messages, and scheduled pings. Runs on the **master** node only.
+
+## What happens each week (UTC)
+
+| When | What |
+| --- | --- |
+| `reset` (MON 00:00) | Channel is cleared (pinned messages kept), made read-only, the persistent boards are reposted, then the tasking. **The briefing, missions, modules and taskings carry over**; sign-ups start empty. |
+| `ping` (MON 19:00) | `@pilot_role` with a link to the tasking. |
+| `reminder` (THU 19:00) | Mentions everyone signed up or tentative. |
+
+A reset missed while the bot was down runs as soon as it is back. A ping or
+reminder more than `grace_hours` late is skipped.
+
+> **First start posts immediately and clears the channel.** Point `channel`
+> at an empty channel made for this.
+
+## The tasking message
+
+- **Sign up as…** — one or more of the chosen modules plus GCI, Blue Tactical
+  Commander and Package Planner. Choosing again replaces your roles.
+- **DCS tasking** — SEAD / CAP / Strike / …, shown after your name.
+- **Winglead** — one per tasking per week; press again to step down.
+- **Tentative**, **Declined**, **Withdraw**.
+- Link buttons for the intel channel and `intel_links` (5 at most).
+
+Markers (`*` tentative, `+` multiple roles, `★` winglead) come from
+`markers:` and can be changed live with `/tasking marker` — emoji work.
+
+## Discord Commands
+
+| Command | Who | What |
+| --- | --- | --- |
+| `/tasking edit` | admins | Title, subtitle, Situation, Objectives, Notes (a form, prefilled) |
+| `/tasking details` | admins | Time (`2026-12-15 19:00` UTC), map, mods, host, banner, title |
+| `/tasking choose what:` | admins | Missions, modules or taskings for this tasking (from the yaml lists) |
+| `/tasking marker kind: value:` | admins | Change the tentative / multiple / winglead marker |
+| `/tasking reset` | admins | Run the weekly reset now |
+| `/tasking ping which:` | admins | Send the ping or reminder now |
+| `/tasking-board add` | admins | Add a persistent message (form) |
+| `/tasking-board edit board_id:` | admins | Rewrite one in place |
+| `/tasking-board remove board_id:` | admins | Delete one |
+| `/tasking-board list` | anyone | List them with their IDs |
+
+Admins are the Discord user IDs in `admins:` plus members of `admin_roles:`.
+Everything an admin changes is kept until an admin changes it again.
+
+## Install
+
+1. Copy `plugins/jsh_tasking` into the bot's `plugins/` and add `jsh_tasking`
+   to `opt_plugins` in `main.yaml`.
+2. Copy `config/jsh_tasking.yaml` to `config/plugins/` on the master node and
+   fill in `channel`, `pilot_role`, `intel_channel`, `admins`.
+3. The bot needs, in that channel: View, Send Messages, Embed Links, Manage
+   Messages, Read Message History, and Manage Permissions for `read_only`.
+4. Restart. Then `/tasking edit`, `/tasking details`, `/tasking choose`.
+
+## Limits
+
+Discord allows 5 component rows per message and 25 embed fields, so modules
+are capped at 22 (the 3 support roles share the menu), modules nobody has
+picked are left out of the embed, and an over-long briefing is shortened
+before any sign-up is.

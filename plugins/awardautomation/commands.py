@@ -26,17 +26,18 @@ from .rules import (
 
 _ = get_translation(__name__.split('.')[1])
 RULE_KEY = "combat_readiness"
-HARDCORE_RULE_KEYS = ("air_achievement", "air_commendation")
+HARDCORE_RULE_KEYS = ("air_achievement",)
 STAT_RULE_KEYS = (
     "air_force_cross",
     "airmans_medal",
     "aerial_achievement",
+    "air_commendation",
     "combat_action",
 )
 RECURRING_STAT_RULE_KEYS = ("airmans_medal", "combat_action")
 #: Rules that award again unless `repeat: false`; every other rule awards once
 #: unless `repeat: true`.
-REPEAT_BY_DEFAULT = ("airmans_medal", "combat_action", "combat_readiness")
+REPEAT_BY_DEFAULT = ("airmans_medal", "air_commendation", "combat_action", "combat_readiness")
 DEFAULT_AWARD_IDS = {
     RULE_KEY: 26,
     "air_force_cross": 12,
@@ -56,6 +57,13 @@ DEFAULT_AWARD_NAMES = {
     "combat_action": "Combat Action Medal",
 }
 DEFAULT_STAT_RULES = {
+    "air_commendation": {
+        "enabled": True,
+        "award_id": 24,
+        "award_name": "Air Commendation Medal",
+        "credits": 1500,
+        "rescues_per_award": 100,
+    },
     "air_force_cross": {
         "enabled": True,
         "award_id": 12,
@@ -110,6 +118,8 @@ class CampaignMetrics:
     kills: int = 0
     deaths: int = 0
     air_kills: int = 0
+    #: Pilots rescued plus enemy pilots captured, from jsh_csar.
+    rescues: int = 0
 
     @property
     def flight_hours(self) -> float:
@@ -424,6 +434,12 @@ class AwardAutomation(Plugin):
                                     )
                                 except RuntimeError as ex:
                                     self.log.error("AwardAutomation rule '%s': %s", rule_key, ex)
+
+                    if rule_key == 'air_commendation' and not await self._csar_installed(cursor):
+                        self.log.warning(
+                            "AwardAutomation rule 'air_commendation' counts jsh_csar rescues, "
+                            "but jsh_csar is not installed; nobody will reach it."
+                        )
 
                     if rule_key == 'airmans_medal' and not rule.get('aircraft_types'):
                         self.log.error(
@@ -855,13 +871,46 @@ class AwardAutomation(Plugin):
             scope_servers,
         ))
         row = await cursor.fetchone()
+        rescues = await self._campaign_rescues(cursor, ucid, campaign['id'], scope_servers)
         return campaign, CampaignMetrics(
             flight_seconds=int(row['flight_seconds'] or 0),
             cargo_seconds=int(row['cargo_seconds'] or 0),
             kills=int(row['kills'] or 0),
             deaths=int(row['deaths'] or 0),
             air_kills=int(row['air_kills'] or 0),
+            rescues=rescues,
         ), scope_server
+
+    @staticmethod
+    async def _csar_installed(cursor) -> bool:
+        await cursor.execute("SELECT to_regclass('jsh_csar_rescues') IS NOT NULL AS present")
+        return bool((await cursor.fetchone())['present'])
+
+    async def _campaign_rescues(
+        self,
+        cursor,
+        ucid: str,
+        campaign_id: int,
+        scope_servers: list[str] | None,
+    ) -> int:
+        """
+        Pilots rescued plus enemy pilots captured (jsh_csar's RedPilot rows),
+        inside the campaign's window and on its servers. 0 without jsh_csar.
+        """
+        if not await self._csar_installed(cursor):
+            return 0
+        await cursor.execute("""
+            SELECT COALESCE(SUM(r.rescues), 0)::BIGINT AS rescues
+            FROM jsh_csar_rescues r
+            JOIN campaigns c ON c.id = %s
+            JOIN campaigns_servers cs
+              ON cs.campaign_id = c.id AND cs.server_name = r.server_name
+            WHERE r.player_ucid = %s
+              AND (%s::TEXT[] IS NULL OR r.server_name = ANY(%s::TEXT[]))
+              AND r.rescued_at >= c.start
+              AND r.rescued_at < COALESCE(c.stop, 'infinity'::TIMESTAMP)
+        """, (campaign_id, ucid, scope_servers, scope_servers))
+        return int((await cursor.fetchone())['rescues'] or 0)
 
     async def _state_for_rule(self, cursor, ucid: str, rule_key: str) -> tuple[bool, dict]:
         await cursor.execute("""
@@ -1136,6 +1185,15 @@ class AwardAutomation(Plugin):
                                 f"air-to-air kills across {scope_label}."
                             ),
                             f"reached {required_kills:,} air-to-air kills across {scope_label}.",
+                        ))
+                    elif rule_key == 'air_commendation':
+                        per_award = int(rule.get('rescues_per_award', 100))
+                        # Every further `rescues_per_award` rescued or captured
+                        # pilots; repeat: false caps it at the first.
+                        results.extend(await self._process_recurring_stat_rule(
+                            cursor, ucid, rule_key, rule, campaign, scope_server,
+                            completed_milestones(metrics.rescues, per_award),
+                            per_award, 'rescued or captured', 'pilots',
                         ))
                     elif rule_key == 'airmans_medal':
                         hours_per_award = int(rule.get('hours_per_award', 150))
@@ -1756,6 +1814,13 @@ class AwardAutomation(Plugin):
             elif rule_key == 'aerial_achievement':
                 required_kills = int(rule.get('air_kills', 50))
                 detail = f"{metrics.air_kills:,}/{required_kills:,} A/A kills"
+            elif rule_key == 'air_commendation':
+                per_award = int(rule.get('rescues_per_award', 100))
+                next_cycle = int(state['cycle_number']) if state else 1
+                detail = (
+                    f"{metrics.rescues:,} pilots rescued/captured; "
+                    f"next at {next_cycle * per_award:,}"
+                )
             elif rule_key == 'airmans_medal':
                 hours_per_award = int(rule.get('hours_per_award', 150))
                 next_cycle = int(state['cycle_number']) if state else 1

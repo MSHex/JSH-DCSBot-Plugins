@@ -416,6 +416,84 @@ schema;aerial_achievement_rule:
         desc: One server or instance name.
         example: your-instance-name
   desc: Rule granting the Aerial Achievement Medal.
+schema;air_commendation_rule:
+  type: map
+  nullable: false
+  mapping:
+    enabled:
+      type: bool
+      nullable: false
+      desc: Whether the Air Commendation Medal is granted automatically.
+      example: 'true'
+    repeat:
+      type: bool
+      nullable: false
+      desc: Award again for every further rescues_per_award pilots. true (default); false awards it once.
+      example: 'true'
+    award_id:
+      type: int
+      nullable: false
+      range:
+        min: 1
+      desc: Numeric award id in the awards table. Preferred over `award`.
+      example: '7'
+    award_name:
+      type: str
+      nullable: false
+      range:
+        min: 1
+      desc: Award name shown to the pilot and written to the ledger.
+      example: Air Medal
+    award:
+      type: str
+      nullable: false
+      range:
+        min: 1
+      desc: Deprecated since v1.3, kept so older configs keep working. New configurations use `award_id`
+        instead.
+      example: Air Medal
+    credits:
+      type: int
+      nullable: false
+      range:
+        min: 0
+      desc: Credits paid alongside the award. 0 grants the award only.
+      example: '500'
+    rescues_per_award:
+      type: int
+      nullable: false
+      range:
+        min: 1
+      desc: Pilots rescued or enemy pilots captured (counted by jsh_csar) per medal.
+      example: '100'
+    scope:
+      type: str
+      nullable: false
+      enum:
+      - campaign
+      - server
+      desc: Whether the qualifying figures are counted across the whole campaign or on one server.
+      example: campaign
+    server:
+      type: str
+      nullable: false
+      range:
+        min: 1
+      desc: With scope server, the one server counted (use `servers` for several). Deprecated for rules that are campaign-wide; the top-level
+        `hardcore.server` wins for the Hardcore medal.
+      example: your-instance-name
+    servers:
+      type: seq
+      nullable: false
+      desc: Several servers (or instances) for scope server. Their figures are added together. Overrides
+        `server`.
+      example: '[your-instance-name, your-other-instance]'
+      sequence:
+      - type: str
+        nullable: false
+        desc: One server or instance name.
+        example: your-instance-name
+  desc: Rule granting the Air Commendation Medal.
 schema;combat_action_rule:
   type: map
   nullable: false
@@ -551,7 +629,7 @@ schema;element_schema:
         air_achievement:
           include: hardcore_rule
         air_commendation:
-          include: hardcore_rule
+          include: air_commendation_rule
         combat_action:
           include: combat_action_rule
       desc: One block per award rule. Each can be enabled independently.

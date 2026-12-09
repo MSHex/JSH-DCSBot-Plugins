@@ -13,7 +13,7 @@ not modify CreditSystem, Logbook, Pilot Status, Hardcore, or any core bot file.
 | Airman's Medal | 14 | Every 150 campaign hours in configured cargo aircraft | 2,500 | Yes |
 | Aerial Achievement Medal | 17 | First 50 campaign A/A kills | 1,500 | No |
 | Air Achievement Medal | 28 | 10 consecutive qualifying Hardcore sessions | 1,000 | No |
-| Air Commendation Medal | 24 | 20 consecutive qualifying Hardcore sessions | 1,500 | No |
+| Air Commendation Medal | 24 | Every 100 pilots rescued or enemy pilots captured (jsh_csar) | 1,500 | Yes |
 | Combat Action Medal | 18 | Every 500 campaign flight hours | 750 | Yes |
 | Combat Readiness Medal | 26 | Hold valid AAR and IFR qualifications together | 500 | After expiry/reset cycle |
 
@@ -68,13 +68,12 @@ do not stop the bot while qualifications are being expired and reissued.
 ## Hardcore streak rules
 
 When the standalone Hardcore v2.0 plugin is loaded, AwardAutomation reads its
-settled `hardcore_sessions` records. Hardcore medals are always restricted to
-the configured campaign ID and the single server under `hardcore.server`:
+settled `hardcore_sessions` records. The Hardcore medal is always restricted to
+the configured campaign ID and the server(s) under `hardcore`:
 
 | Streak | Award ID | Award | Credits |
 |---:|---:|---|---:|
 | 10 sessions | 28 | Air Achievement Medal | 1,000 |
-| 20 sessions | 24 | Air Commendation Medal | 1,500 |
 
 A session counts only when all of the following are true:
 
@@ -138,7 +137,7 @@ this installation:
 | First 50 campaign A/A kills | 17 | Aerial Achievement Medal |
 | Combat Readiness | 26 | Combat Readiness Medal |
 | Hardcore 10 sessions | 28 | Air Achievement Medal |
-| Hardcore 20 sessions | 24 | Air Commendation Medal |
+| Every 100 rescued/captured pilots | 24 | Air Commendation Medal |
 | Every 500 campaign flight hours | 18 | Combat Action Medal |
 
 `Aerial Achievement Medal` is a separate award with ID 17 and is not the
@@ -221,8 +220,8 @@ exact DCS instance name, verifies that the resulting server belongs to campaign
 ID 1, and filters `missions.server_name` accordingly. Credits from either scope
 still go into the same campaign ID 1 wallet.
 
-Air Achievement and Air Commendation do not accept independent scopes. They
-always filter `hardcore_sessions` by both `campaign_id: 1` and the resolved
+Air Achievement does not accept an independent scope. It
+always filters `hardcore_sessions` by both `campaign_id: 1` and the resolved
 `hardcore.server`. Combat Readiness remains global because Logbook qualification
 records do not contain server provenance; its credits still go to campaign ID 1.
 
@@ -257,6 +256,30 @@ rules:
     award_name: Combat Action Medal
 ```
 
+## Air Commendation Medal: rescues and captures (1.12)
+
+The Air Commendation Medal is no longer a Hardcore streak. It is paid for
+every `rescues_per_award` (100) pilots a player rescued or enemy pilots they
+captured, as `jsh_csar` records them in `jsh_csar_rescues`: every CSAR
+script, Joker's ADV_CSAR, and Foothold's "Enemy Pilot Capture" (`RedPilot`).
+Only rescues inside the campaign's dates and on its servers count; `scope:
+server` with `servers:` narrows it like the other statistical rules.
+
+```yaml
+air_commendation:
+  enabled: true
+  repeat: true
+  award_id: 24
+  award_name: Air Commendation Medal
+  credits: 1500
+  rescues_per_award: 100
+  scope: campaign
+```
+
+Without `jsh_csar` installed the rule logs a warning at startup and awards
+nothing. With `bootstrap_existing: false`, rescues already on record at the
+first scan are baselined: the first medal comes at the next full 100.
+
 ## Unrelated Cloud schema errors
 
 An error logged as `Plugin "Cloud not loaded"` with `Parsed key: type: two
@@ -277,7 +300,8 @@ behaves as it always has.
 | `airmans_medal` | every `hours_per_award` | first `hours_per_award` only | true |
 | `aerial_achievement` | every further `air_kills` | once | false |
 | `combat_action` | every `hours_per_award` | first `hours_per_award` only | true |
-| `air_achievement`, `air_commendation` | again for each new streak after one breaks | once | false |
+| `air_commendation` | every `rescues_per_award` | first `rescues_per_award` only | true |
+| `air_achievement` | again for each new streak after one breaks | once | false |
 
 Switching a rule never pays twice for a milestone already paid, and turning
 `repeat` on for a one-time rule does not pay out past milestones for pilots

@@ -484,6 +484,44 @@ async def main():
     await p9c.scan()
     check(awards('hc').count('28') == 2, f"a second 10-session streak earns a second Air Achievement Medal (got {awards('hc')})")
 
+    # 10. Air Commendation: every 100 pilots rescued or captured (jsh_csar).
+    def s10():
+        instances_ok()
+        psql((REPO / 'plugins/jsh_csar/db/tables.sql').read_text())
+        for u in ('medic', 'near', 'oldie'):
+            pilot(u)
+            flight(u, 'Campaign NA', 2)
+        def rescue(u, server, n, status='Healthy', days=5):
+            psql(f"""INSERT INTO jsh_csar_rescues (server_name, player_ucid, player_name, pilot_status, rescues, rescued_at)
+                     VALUES ({lit(server)}, {lit(u)}, {lit(u)}, {lit(status)}, {n},
+                             (NOW() AT TIME ZONE 'utc') - INTERVAL '{days} days');""")
+        rescue('medic', 'Campaign NA', 150)
+        rescue('medic', 'Foothold', 60, 'RedPilot')            # captures count too
+        rescue('near', 'Campaign NA', 99)
+        rescue('near', 'Campaign Old', 50)                      # not in the campaign
+        rescue('oldie', 'Campaign NA', 300, days=500)           # before the campaign began
+
+    def e10(p, r):
+        check(awards('medic').count('24') == 2, f"210 rescued/captured = 2 Air Commendation Medals (got {awards('medic')})")
+        check(credits('medic') >= 3000, f"medic paid 2 x 1500 (got {credits('medic')})")
+        check('24' not in awards('near'), f"99 in the campaign, 50 outside it: no medal (got {awards('near')})")
+        check('24' not in awards('oldie'), f"rescues before the campaign started do not count (got {awards('oldie')})")
+    p10, _ = await scenario('10. air_commendation: every 100 rescued/captured pilots', s10, config(), e10)
+    psql("""INSERT INTO jsh_csar_rescues (server_name, player_ucid, player_name, pilot_status, rescues)
+            VALUES ('Campaign NA', 'near', 'near', 'Wounded', 1);""")
+    await p10.scan()
+    check(awards('near').count('24') == 1, f"the 100th rescue earns the medal on the next scan (got {awards('near')})")
+
+    once = config(); once['rules']['air_commendation']['repeat'] = False
+    await scenario('10b. air_commendation repeat: false', s10, once,
+                   lambda p, r: check(awards('medic').count('24') == 1, f"repeat false: one medal (got {awards('medic')})"))
+
+    def s10c():
+        instances_ok(); pilot('medic'); flight('medic', 'Campaign NA', 2)
+    await scenario('10c. jsh_csar not installed', s10c, config(),
+                   lambda p, r: check('24' not in awards('medic') and not any(l[0] in ('error', 'exception') for l in p.log.lines),
+                                      'no jsh_csar table: no medal, no error'))
+
     print()
     print(f'{len(fails)} failure(s)' if fails else 'all AwardAutomation end-to-end checks passed')
     psql(f'DROP DATABASE IF EXISTS {DB};', DSN)

@@ -6,8 +6,8 @@ DEFAULT:
   # this campaign and campaign-scoped rules combine its assigned servers.
   campaign_id: 1
 
-  # Hardcore exists only on this server. Air Achievement and Air Commendation
-  # always use this server and the campaign_id above.
+  # Hardcore exists only on this server. The Air Achievement Medal
+  # always uses this server and the campaign_id above.
   hardcore:
     server: your-instance-name
     # Several Hardcore servers? List them instead; one streak runs across all:
@@ -98,13 +98,17 @@ DEFAULT:
       credits: 1000
       sessions: 10
 
+    # Pilots rescued plus enemy pilots captured, counted by jsh_csar (every
+    # CSAR script and Foothold's "Enemy Pilot Capture"). One medal and payout
+    # for every 100.
     air_commendation:
       enabled: true
-      repeat: false
+      repeat: true
       award_id: 24
       award_name: Air Commendation Medal
       credits: 1500
-      sessions: 20
+      rescues_per_award: 100
+      scope: campaign
 
     # Recurring campaign award: one medal and payout for every complete 500
     # hours of total campaign flight time.

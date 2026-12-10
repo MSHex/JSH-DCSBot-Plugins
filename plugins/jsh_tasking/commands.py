@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from discord import app_commands
 from discord.ext import tasks
 from psycopg.rows import dict_row
-from psycopg.types.json import Json
+from psycopg.types.json import Json, Jsonb
 from services.bot import DCSServerBot
 from typing import Literal, Optional
 
@@ -155,7 +155,23 @@ class Tasking(Plugin):
                                "ON CONFLICT (event) DO NOTHING", {'e': event, 'b': Json(self.defaults(event))})
             cur = await conn.cursor(row_factory=dict_row).execute(
                 "SELECT * FROM jsh_tasking_state WHERE event = %(e)s", {'e': event})
-            return await cur.fetchone()
+            row = await cur.fetchone()
+        split = self.split_legacy_modules(row['body'])
+        if split:
+            # A 1.1 tasking kept every aircraft in `modules`; read as-is, the
+            # helicopters sat in the fixed-wing menu. Split it once, by the yaml.
+            await self.save_body(event, split, row.get('updated_by') or 0)
+            row['body'] = {**row['body'], **split}
+            self.log.info(f"JSH Tasking: '{event}' aircraft split into fixed and rotary wing.")
+        return row
+
+    def split_legacy_modules(self, body: dict) -> Optional[dict]:
+        """{fixed_wing, rotary_wing} from a pre-1.2 `modules` list, or None."""
+        if not body.get('modules') or 'fixed_wing' in body or 'rotary_wing' in body:
+            return None
+        rotary = set(self.options('rotary_wing'))
+        return {'fixed_wing': [m for m in body['modules'] if m not in rotary],
+                'rotary_wing': [m for m in body['modules'] if m in rotary]}
 
     def defaults(self, event: str) -> dict:
         cfg = self.cfg()
@@ -171,7 +187,7 @@ class Tasking(Plugin):
         async with self.apool.connection() as conn:
             await conn.execute("UPDATE jsh_tasking_state SET body = body || %(c)s, updated_by = %(u)s, "
                                "updated_at = now() AT TIME ZONE 'utc' WHERE event = %(e)s",
-                               {'c': Json(changes), 'u': user_id, 'e': event})
+                               {'c': Jsonb(changes), 'u': user_id, 'e': event})
 
     async def pilots(self, week, event: str) -> tuple[list[model.Pilot], dict[str, int]]:
         async with self.apool.connection() as conn:
@@ -592,7 +608,7 @@ class Tasking(Plugin):
             return
         async with self.apool.connection() as conn:
             await conn.execute("UPDATE jsh_tasking_state SET markers = (markers - 'tentative') || %(m)s",
-                               {'m': Json({kind: value.strip()[:64]})})
+                               {'m': Jsonb({kind: value.strip()[:64]})})
         for ev in self.events():
             await self.refresh(ev['key'])
         await interaction.followup.send(f"{kind} marker is now {value}.", ephemeral=True)
@@ -802,8 +818,13 @@ def _select(placeholder: str, options: list[str], chosen: list[str], row: int,
 
 
 async def _keep(interaction: discord.Interaction) -> None:
-    """A menu changed: acknowledge without saving. Submit saves."""
-    await interaction.response.defer()
+    """A menu changed: acknowledge without saving. Submit saves.
+    The choice is already held in the view, so a dropped acknowledgement
+    (a network blip to Discord) loses nothing; don't let it raise."""
+    try:
+        await interaction.response.defer()
+    except Exception:
+        pass
 
 
 class AircraftView(discord.ui.View):

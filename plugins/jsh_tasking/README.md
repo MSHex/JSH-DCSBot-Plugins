@@ -13,7 +13,7 @@ messages, and scheduled pings. Runs on the **master** node only.
 | --- | --- |
 | `reset` (MON 00:00) | Channel is cleared (pinned messages kept), made read-only, the persistent boards are reposted, then one post per event. **Each event's briefing, missions, aircraft and taskings carry over**; sign-ups start empty. |
 | `ping` (MON 19:00) | Every role in `pilot_roles`, with a link to every event's post. |
-| `reminder` (THU 19:00) | Mentions everyone signed up or unsure, in any event, once each. |
+| `reminder` (THU 19:00) | Pings `pilot_roles` (e.g. @Pilots) again, with a link to every event's post. Individual pilots are not pinged. |
 
 A reset missed while the bot was down runs as soon as it is back. A ping or
 reminder more than `grace_hours` late is skipped.
@@ -197,7 +197,7 @@ are not carried over.
 | `/tasking marker kind: value:` | admins | Change the unsure / multiple / winglead marker (every post) |
 | `/tasking post event: here: mention: roles:` | admins | Spawn the posts now without a reset (nothing cleared, sign-ups kept); every event unless `event` is given. `here: True` posts in the current channel. `mention` (default **False**) pings `roles` — one or more, typed as `@Pilots @Hexe` or IDs — or `pilot_roles` if left empty. Each event's previous post is removed so only one is live |
 | `/tasking reset` | admins | Run the weekly reset now (clears the channel and sign-ups) |
-| `/tasking ping which: roles:` | admins | Send the ping or reminder now; `roles` overrides `pilot_roles` for the ping |
+| `/tasking ping which: roles:` | admins | Send the ping or reminder now; `roles` overrides `pilot_roles` |
 | `/tasking-board add` | admins | Add a persistent message (form) |
 | `/tasking-board edit board_id:` | admins | Rewrite one in place |
 | `/tasking-board remove board_id:` | admins | Delete one |

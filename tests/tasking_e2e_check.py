@@ -690,12 +690,19 @@ async def main():
     await click(post(channel, 'friday').view, 'support0', Interaction(3, 'Kite'))
     check(post(channel, 'friday').embed.field('GCI (1)') == '• Kite', "GCI button")
 
-    print('\n6. reminder: everyone across both events, once')
-    before = len(channel.messages)
+    print('\n6. reminder: one role ping, no individual pilots')
     await p.remind()
     sent = [m.content for m in channel.messages.values() if m.content and 'Reminder' in m.content]
-    check(len(sent) == 1 and sent[0].count('<@1>') == 1 and '<@2>' in sent[0] and '<@3>' in sent[0]
-          and 'Friday Op:' in sent[0] and 'Sunday Op:' in sent[0], f"one reminder, links both ({sent})")
+    check(len(sent) == 1 and sent[0].startswith('<@&5> ') and '<@1>' not in sent[0] and '<@2>' not in sent[0]
+          and 'Friday Op:' in sent[0] and 'Sunday Op:' in sent[0],
+          f"one reminder pinging @Pilots (pilot_roles), linking both posts ({sent})")
+    quiet = dict(CFG, pilot_roles=[])
+    p.locals['DEFAULT'] = quiet
+    await p.remind()
+    check(len([m for m in channel.messages.values() if m.content and 'Reminder' in m.content]) == 1
+          and any('pilot_roles' in m for lvl, m in p.log.lines if lvl == 'warning'),
+          "no pilot_roles: no reminder, and a warning, rather than pinging each pilot")
+    p.locals['DEFAULT'] = CFG
 
     print('\n7. the Discord event moves on: the post follows')
     guild.events[900] = Scheduled(900, start + dt.timedelta(days=7))

@@ -805,26 +805,20 @@ class Tasking(Plugin):
                            allowed_mentions=discord.AllowedMentions(
                                roles=[discord.Object(r) for r in roles], users=False, everyone=False))
 
-    async def remind(self) -> None:
+    async def remind(self, roles: Optional[list[int]] = None) -> None:
+        """The weekly reminder: one role ping (`pilot_roles`, e.g. @Pilots)
+        with a link to every event's post. Individual pilots are not pinged."""
         channel = self.channel()
+        roles = self.pilot_roles() if roles is None else roles
         if not channel:
             return
-        ids: list[int] = []
-        for ev in self.events():
-            state = await self.state(ev['key'])
-            if state.get('week'):
-                pilots, _ = await self.pilots(state['week'], ev['key'])
-                ids += [p.discord_id for p in pilots if not p.declined and p.discord_id not in ids]
-        if not ids:
+        if not roles:
+            self.log.warning("JSH Tasking: no `pilot_roles` to remind; set them in jsh_tasking.yaml.")
             return
-        chunk = f"Reminder: tasking {await self.jumps()}\n"
-        for uid in ids:                              # 2000-character message limit
-            if len(chunk) + 25 > 2000:
-                await channel.send(chunk, allowed_mentions=discord.AllowedMentions(users=True))
-                chunk = ''
-            chunk += f"<@{uid}> "
-        if chunk.strip():
-            await channel.send(chunk, allowed_mentions=discord.AllowedMentions(users=True))
+        await channel.send(f"{model.role_mentions(roles)} Reminder: sign up for this week's tasking: "
+                           f"{await self.jumps()}",
+                           allowed_mentions=discord.AllowedMentions(
+                               roles=[discord.Object(r) for r in roles], users=False, everyone=False))
 
     @tasks.loop(minutes=1)
     async def schedule(self):
@@ -1004,13 +998,14 @@ class Tasking(Plugin):
 
     @tasking.command(name='ping', description='Send the Monday ping or Thursday reminder now')
     @app_commands.guild_only()
-    @app_commands.describe(roles='For the ping: roles to mention instead of pilot_roles, e.g. @Pilots @Hexe')
+    @app_commands.describe(roles='Roles to mention instead of pilot_roles, e.g. @Pilots @Hexe')
     async def ping_cmd(self, interaction: discord.Interaction, which: Literal['ping', 'reminder'],
                        roles: Optional[str] = None):
         await interaction.response.defer(ephemeral=True)
         if await self.deny(interaction):
             return
-        await (self.ping(model.role_ids(roles) if roles else None) if which == 'ping' else self.remind())
+        wanted = model.role_ids(roles) if roles else None
+        await (self.ping(wanted) if which == 'ping' else self.remind(wanted))
         await interaction.followup.send("Sent.", ephemeral=True)
 
     details.autocomplete('event')(event_names)

@@ -78,7 +78,7 @@ mapping:
         type: str
         nullable: false
         pattern: '(?i)^(MON|TUE|WED|THU|FRI|SAT|SUN) \d{1,2}:\d{2}$'
-        desc: Weekly reminder that mentions everyone signed up or unsure, across every event (UTC). Omit for none.
+        desc: Weekly reminder that pings pilot_roles (e.g. @Pilots) with a link to every event (UTC). Omit for none.
         example: THU 19:00
       grace_hours:
         type: float

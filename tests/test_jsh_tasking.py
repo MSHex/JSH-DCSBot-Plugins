@@ -59,16 +59,16 @@ class TestEmbed:
     def test_markers_and_winglead(self):
         t, pilots = board()
         f = as_dict(model.fields(t, pilots, {'SEAD': 1}, {}, []))
-        assert f['A-4C (2)'] == 'Curse [SEAD★] * +\nPapa [CAP]'
-        assert f['GCI (1)'] == 'Curse * +'               # no tasking is flown as GCI
+        assert f['A-4C (2)'] == '• Curse [SEAD★] * +\n• Papa [CAP]'
+        assert f['GCI (1)'] == '• Curse * +'               # no tasking is flown as GCI
         assert 'SEAD: Curse' in f['Taskings / Winglead ★'] and 'CAP: —' in f['Taskings / Winglead ★']
 
     def test_taskings_belong_to_each_aircraft(self):
         t = model.Tasking(fixed_wing=['F/A-18C'], rotary_wing=['Ka-50'], taskings=['CAS', 'DEAD', 'Strike'])
         p = model.Pilot(1, 'Curse', {'F/A-18C': ['DEAD', 'Strike'], 'Ka-50': ['CAS']})
         f = as_dict(model.fields(t, [p], {'DEAD': 1}, {}, []))
-        assert f['F/A-18C (1)'] == 'Curse [DEAD★/Strike] +'
-        assert f['Ka-50 (1)'] == 'Curse [CAS] +'
+        assert f['F/A-18C (1)'] == '• Curse [DEAD★/Strike] +'
+        assert f['Ka-50 (1)'] == '• Curse [CAS] +'
         assert f['Taskings / Winglead ★'] == 'CAS: —\nDEAD: Curse\nStrike: —'
         assert p.taskings == ['DEAD', 'Strike', 'CAS']
 
@@ -157,7 +157,7 @@ class TestEmbed:
     def test_custom_markers(self):
         t, pilots = board()
         f = as_dict(model.fields(t, pilots, {}, {'unsure': '⏳', 'multiple': '➕'}, []))
-        assert f['A-4C (2)'].startswith('Curse [SEAD] ⏳ ➕')
+        assert f['A-4C (2)'].startswith('• Curse [SEAD] ⏳ ➕')
         assert f['\u200b'].startswith('⏳ = Unsure, ➕ = Multiple roles')
 
     def test_declined_not_in_slots(self):

@@ -117,6 +117,11 @@ def clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1] + '…'
 
 
+#: Starts every pilot in an aircraft or support column, so an entry that
+#: wraps onto a second line still reads as one pilot.
+BULLET = '• '
+
+
 def column(names: list[str]) -> str:
     return clip('\n'.join(names), FIELD_VALUE_MAX) if names else 'No signups yet'
 
@@ -238,7 +243,7 @@ def fields(t: Tasking, pilots: Iterable[Pilot], leads: dict[str, int], markers: 
     for group in (t.fixed_wing, t.rotary_wing):
         flown = False
         for role in group:
-            names = [label(p, markers, leads, role) for p in active if role in p.roles]
+            names = [BULLET + label(p, markers, leads, role) for p in active if role in p.roles]
             if names:
                 out.append((f"{role} ({len(names)})", column(names), True))
                 flown = True
@@ -246,7 +251,7 @@ def fields(t: Tasking, pilots: Iterable[Pilot], leads: dict[str, int], markers: 
             out.append(BREAK)
     # Support roles always show, as on the original board.
     for role in SUPPORT_ROLES:
-        names = [label(p, markers, leads, role) for p in active if role in p.roles]
+        names = [BULLET + label(p, markers, leads, role) for p in active if role in p.roles]
         out.append((f"{role} ({len(names)})", column(names), True))
 
     unsure = [p.name for p in active if p.unsure]

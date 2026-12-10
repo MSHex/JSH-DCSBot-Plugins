@@ -433,8 +433,8 @@ async def main():
     check(psql("SELECT count(*) FROM jsh_tasking_roles;").strip() == '0', "still nothing saved before the second Submit")
     await click(step2, 'Submit', Interaction())
     fri = post(channel, 'friday')
-    check(fri.embed.field('F/A-18C (1)') == 'Curse [DEAD/Strike] +', f"Hornet column (got {fri.embed.field('F/A-18C (1)')})")
-    check(fri.embed.field('Ka-50 (1)') == 'Curse [CAS] +', f"Ka-50 column has its own tasking (got {fri.embed.field('Ka-50 (1)')})")
+    check(fri.embed.field('F/A-18C (1)') == '• Curse [DEAD/Strike] +', f"Hornet column (got {fri.embed.field('F/A-18C (1)')})")
+    check(fri.embed.field('Ka-50 (1)') == '• Curse [CAS] +', f"Ka-50 column has its own tasking (got {fri.embed.field('Ka-50 (1)')})")
     names = [n for n, _, _ in fri.embed.fields]
     check(names.index('Ka-50 (1)') == names.index('F/A-18C (1)') + 2 and names[names.index('F/A-18C (1)') + 1] == '​',
           "rotary wing starts its own row in the post")
@@ -443,11 +443,11 @@ async def main():
     print('\n3. reopening keeps what was picked unless changed')
     await sign_up(p, channel, 'friday')                        # touch nothing, Submit twice
     fri = post(channel, 'friday')
-    check(fri.embed.field('Ka-50 (1)') == 'Curse [CAS] +' and fri.embed.field('F/A-18C (1)') == 'Curse [DEAD/Strike] +',
+    check(fri.embed.field('Ka-50 (1)') == '• Curse [CAS] +' and fri.embed.field('F/A-18C (1)') == '• Curse [DEAD/Strike] +',
           f"untouched menus keep their defaults ({fri.embed.field('Ka-50 (1)')})")
     await sign_up(p, channel, 'friday', rw=[], taskings={'F/A-18C': ['CAP']})
     fri = post(channel, 'friday')
-    check(fri.embed.field('Ka-50 (1)') is None and fri.embed.field('F/A-18C (1)') == 'Curse [CAP]',
+    check(fri.embed.field('Ka-50 (1)') is None and fri.embed.field('F/A-18C (1)') == '• Curse [CAP]',
           f"dropping the Ka-50 and re-tasking the Hornet (got {fri.embed.field('F/A-18C (1)')})")
     too_many = await sign_up(p, channel, 'friday', fw=['F-16C', 'F/A-18C', 'A-10C II', 'AV-8B'], rw=['Ka-50'])
     check('at most 4' in too_many.last_text(), f"five aircraft refused ({too_many.last_text()})")
@@ -481,7 +481,7 @@ async def main():
     check(fri.embed.field('Unsure') == 'Curse' and fri.embed.field('Tentative') is None, "Unsure field")
     check(fri.embed.fields[-1][1].startswith('* = Unsure'), f"legend (got {fri.embed.fields[-1][1]})")
     await click(post(channel, 'friday').view, 'support0', Interaction(3, 'Kite'))
-    check(post(channel, 'friday').embed.field('GCI (1)') == 'Kite', "GCI button")
+    check(post(channel, 'friday').embed.field('GCI (1)') == '• Kite', "GCI button")
 
     print('\n6. reminder: everyone across both events, once')
     before = len(channel.messages)
@@ -593,7 +593,7 @@ async def main():
         await p.cog_load()
         await asyncio.gather(*p._tasks)                     # the start-up redraw, nothing else
         m = channel.messages[legacy.id]
-        check(m.embed.field('Ka-50 (1)') == 'Curse [CAS★] ? +',
+        check(m.embed.field('Ka-50 (1)') == '• Curse [CAS★] ? +',
               f"old sign-up, tasking, winglead and marker carried into Friday (got {m.embed.field('Ka-50 (1)')})")
         check(m.view.item('signup').custom_id == 'jsh_tasking:friday:signup', "start-up redraws the old message with the new buttons")
         check(m.embed.field('Required Mods') is None, "old mods/host no longer shown")

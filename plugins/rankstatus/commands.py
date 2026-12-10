@@ -521,7 +521,9 @@ class RankStatus(Plugin):
             for name, value in private:
                 embed.add_field(name=name, value=value, inline=False)
 
-        if qualifications:
+        if not qualifications:
+            embed.add_field(name=_('🎓 Qualifications (0)'), value=_('None yet.'), inline=False)
+        else:
             lines, value = [qualification_line(q['name'], q['granted_at'], q['expires_at'])
                             for q in qualifications], ''
             for shown, line in enumerate(lines):

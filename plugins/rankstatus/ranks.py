@@ -1,6 +1,7 @@
 import math
 from collections.abc import Iterable, Mapping
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Optional
 
 
 def meets_achievement(achievement: dict[str, Any], credits: int, playtime: float) -> bool:
@@ -108,3 +109,59 @@ def calculate_matching_credit_loss(rows: Iterable[Mapping[str, Any]], reasons: I
         if any(reason in remark for reason in normalized_reasons):
             total += max(0, int(row.get('old_points') or 0) - int(row.get('new_points') or 0))
     return total
+
+
+def _utc(value: datetime) -> datetime:
+    """The bot stores UTC without a time zone; make it explicit."""
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def format_ago(then: datetime, now: Optional[datetime] = None) -> str:
+    """'just now', '25 minutes ago', '5 hours ago', '3 days ago', '2 weeks ago',
+    '4 months ago', '1 year ago'. Weeks from 14 days, months from 60 days,
+    years from 365 days, so a unit never reads as '1 week' for 7-13 days."""
+    then, now = _utc(then), _utc(now or datetime.now(timezone.utc))
+    seconds = max(0, (now - then).total_seconds())
+    minutes, hours, days = seconds / 60, seconds / 3600, seconds / 86400
+
+    def ago(n: float, unit: str) -> str:
+        n = max(1, int(n))                       # 365 days is "1 year", never "0 years"
+        return f"{n} {unit}{'s' if n != 1 else ''} ago"
+    if minutes < 1:
+        return 'just now'
+    if hours < 1:
+        return ago(minutes, 'minute')
+    if days < 1:
+        return ago(hours, 'hour')
+    if days < 14:
+        return ago(days, 'day')
+    if days < 60:
+        return ago(days / 7, 'week')
+    if days < 365:
+        return ago(days / 30.4375, 'month')
+    return ago(days / 365.25, 'year')
+
+
+def last_seen_text(then: Optional[datetime], now: Optional[datetime] = None) -> str:
+    """'<t:1765400000:f>\n3 weeks ago': Discord shows the timestamp in the
+    viewer's own time zone; the age is ours, in days/weeks/months/years."""
+    if then is None:
+        return 'Never seen on our servers.'
+    stamp = int(_utc(then).timestamp())
+    return f"<t:{stamp}:f>\n{format_ago(then, now)}"
+
+
+def short_date(value: datetime) -> str:
+    """'01 Jul 26', as the Logbook card writes dates."""
+    return f"{value:%d %b %y}"
+
+
+def qualification_line(name: str, granted_at: datetime, expires_at: Optional[datetime],
+                       now: Optional[datetime] = None) -> str:
+    """'**AAR** (23 Oct 26 – 21 Apr 27)', '**VFR** (01 Jul 26)', or
+    '~~**BVR**~~ (expired 21 Apr 27)'."""
+    now = _utc(now or datetime.now(timezone.utc))
+    if expires_at is not None and _utc(expires_at) < now:
+        return f"~~**{name}**~~ (expired {short_date(expires_at)})"
+    span = short_date(granted_at) + (f" – {short_date(expires_at)}" if expires_at is not None else '')
+    return f"**{name}** ({span})"

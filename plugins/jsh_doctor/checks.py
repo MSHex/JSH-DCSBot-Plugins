@@ -179,6 +179,124 @@ def database(reversed_sessions: int, stale_open: int, cq_requirements: list[str]
     return out
 
 
+# ---------------------------------------------------------- AwardAutomation
+def award_selectors(config: dict) -> dict[str, list[str]]:
+    """{where: [server or instance name, ...]} from awardautomation.yaml's
+    DEFAULT: hardcore.servers (or .server) and each `scope: server` rule."""
+    body = (config or {}).get('DEFAULT') or {}
+    out: dict[str, list[str]] = {}
+
+    def names(section: dict) -> list[str]:
+        listed = [str(x).strip() for x in (section.get('servers') or []) if str(x).strip()]
+        single = str(section.get('server') or '').strip()
+        return listed or ([single] if single else [])
+
+    hardcore = names(body.get('hardcore') or {})
+    if hardcore:
+        out['hardcore'] = hardcore
+    for key, rule in (body.get('rules') or {}).items():
+        rule = rule or {}
+        if str(rule.get('scope') or '').lower() == 'server' and names(rule):
+            out[f"rule `{key}`"] = names(rule)
+    return out
+
+
+def award_servers(selectors: dict[str, list[str]], servers: set[str], instances: dict[str, str],
+                  remembered: dict[str, str], configured_instances: set[str]) -> list[Finding]:
+    """Each name AwardAutomation is given must lead to a server. `instances`
+    maps an instance to its server where the bot recorded one; `remembered`
+    is what AwardAutomation saw it resolve to last."""
+    out = []
+    for where, names in selectors.items():
+        for name in names:
+            if name in servers or instances.get(name) or remembered.get(name):
+                continue
+            if name in configured_instances:
+                out.append(Finding(WARN, 'awards',
+                                   f"{where}: instance `{name}` has never been seen running, so its server "
+                                   f"is unknown and it is skipped until it runs once. Using its server name "
+                                   f"(servers.yaml) always works."))
+            else:
+                out.append(Finding(FAIL, 'awards',
+                                   f"{where}: `{name}` is neither a server nor an instance. Nothing from it "
+                                   f"counts. Use the server name from servers.yaml."))
+    if not out and selectors:
+        out.append(Finding(OK, 'awards', "Every AwardAutomation server name leads to a server."))
+    return out
+
+
+# --------------------------------------------------------------- jsh_tasking
+#: Discord's epoch, for decoding a snowflake's time.
+DISCORD_EPOCH_MS = 1420070400000
+
+
+def occurrence_id(snowflake: int) -> bool:
+    """A recurring event's OCCURRENCE id (the last number in an event link) is
+    a bare timestamp: its 22 low bits are zero. A real event id never is."""
+    return snowflake > 0 and snowflake & ((1 << 22) - 1) == 0
+
+
+def tasking(config: dict, posts: dict[str, dict]) -> list[Finding]:
+    """jsh_tasking.yaml's DEFAULT against each post's saved aircraft and
+    taskings ({event: body})."""
+    from datetime import datetime, timezone
+    body = (config or {}).get('DEFAULT') or {}
+    fixed = list(body.get('fixed_wing') or [])
+    rotary = list(body.get('rotary_wing') or [])
+    if not fixed and not rotary:
+        fixed = list(body.get('modules') or [])
+    aircraft, taskings = set(fixed) | set(rotary), set(body.get('taskings') or [])
+    titles = {str(e.get('key')): str(e.get('title') or e.get('key')) for e in body.get('events') or []}
+    out = []
+
+    for ev in body.get('events') or []:
+        eid = ev.get('discord_event')
+        try:
+            eid = int(eid)
+        except (TypeError, ValueError):
+            continue
+        if occurrence_id(eid):
+            when = datetime.fromtimestamp(((eid >> 22) + DISCORD_EPOCH_MS) / 1000, timezone.utc)
+            out.append(Finding(FAIL, 'tasking',
+                               f"{titles.get(str(ev.get('key')))}: discord_event {eid} is one occurrence "
+                               f"({when:%a %d %b %H:%M}Z), not the event, so it is never found. Use the "
+                               f"number in the middle of the event link."))
+
+    for event, saved in posts.items():
+        saved = saved or {}
+        name = titles.get(event, event or 'the post')
+        post_aircraft = list(saved.get('fixed_wing') or []) + list(saved.get('rotary_wing') or [])
+        if not post_aircraft and 'fixed_wing' not in saved and 'rotary_wing' not in saved:
+            post_aircraft = list(saved.get('modules') or [])
+        stale = [a for a in post_aircraft if aircraft and a not in aircraft]
+        if stale:
+            out.append(Finding(WARN, 'tasking',
+                               f"{name} offers {', '.join(f'`{a}`' for a in stale)}, no longer in "
+                               f"fixed_wing/rotary_wing; capabilities miss them, so they're offered every "
+                               f"tasking. `/tasking choose what: fixed_wing` (and rotary_wing) and Submit."))
+        old = [t for t in saved.get('taskings') or [] if taskings and t not in taskings]
+        if old:
+            out.append(Finding(WARN, 'tasking',
+                               f"{name} offers tasking(s) {', '.join(f'`{t}`' for t in old)}, no longer in "
+                               f"`taskings`. `/tasking choose what: taskings` and Submit."))
+
+    capabilities = body.get('capabilities') or {}
+    unknown_aircraft = [a for a in capabilities if aircraft and a not in aircraft]
+    if unknown_aircraft:
+        out.append(Finding(WARN, 'tasking',
+                           f"capabilities for {', '.join(f'`{a}`' for a in unknown_aircraft)}: not an aircraft "
+                           f"in fixed_wing/rotary_wing, so the entry does nothing. Names must match exactly."))
+    unknown_tasks = sorted({str(t) for able in capabilities.values() for t in able or []
+                            if taskings and str(t).casefold() not in {x.casefold() for x in taskings}})
+    if unknown_tasks:
+        out.append(Finding(WARN, 'tasking',
+                           f"capabilities name {', '.join(f'`{t}`' for t in unknown_tasks)}, not in "
+                           f"`taskings`: no aircraft is ever offered them."))
+    if not out and (body or posts):
+        out.append(Finding(OK, 'tasking', "Tasking posts, aircraft, taskings and capabilities agree."))
+    return out
+
+
 # ----------------------------------------------------------------- summary
 def summary(findings: list[Finding]) -> str:
     fails = sum(f.level == FAIL for f in findings)

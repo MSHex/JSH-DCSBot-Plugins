@@ -154,6 +154,49 @@ eq("database: reversed sessions fail, stale open warn",
 eq("database: clean", [x.level for x in checks.database(0, 0, [])], ['ok'])
 eq("summary", checks.summary(checks.database(3, 2, [])), "1 problem(s), 1 warning(s).")
 
+# -- AwardAutomation server names (the 01:25 "matches neither" error)
+AA = {'DEFAULT': {'hardcore': {'servers': ['JSH Dedicated Campaign', 'DCS.dcs_serverrelease']},
+                  'rules': {'aerial_achievement': {'scope': 'server', 'servers': ['JSH Foothold Alpha', 'Nowhere']},
+                            'airmans_medal': {'scope': 'campaign', 'server': 'ignored'}}}}
+sel = checks.award_selectors(AA)
+eq("selectors: hardcore and scope: server rules only", sorted(sel),
+   ['hardcore', 'rule `aerial_achievement`'])
+eq("single hardcore.server still read",
+   checks.award_selectors({'DEFAULT': {'hardcore': {'server': 'X'}}}), {'hardcore': ['X']})
+f = checks.award_servers(sel, {'JSH Foothold Alpha'}, {'DCS.dcs_serverrelease': 'JSH Dynamic Campaign TR'}, {},
+                         {'JSH Dedicated Campaign', 'DCS.dcs_serverrelease'})
+eq("an instance never seen running warns; an unknown name fails",
+   [(x.level, x.text.split('`')[-2]) for x in f], [('warn', 'JSH Dedicated Campaign'), ('fail', 'Nowhere')])
+f = checks.award_servers({'hardcore': ['JSH Dedicated Campaign']}, set(), {},
+                         {'JSH Dedicated Campaign': 'JSH Dynamic Campaign NA'}, set())
+eq("remembered by AwardAutomation (1.13): fine", [x.level for x in f], ['ok'])
+
+# -- jsh_tasking (the occurrence IDs, C130 and LOGI)
+eq("occurrence id: zero low bits", (checks.occurrence_id(1580992561152000000),
+                                    checks.occurrence_id(1580992561152000000 + 4194303)), (True, False))
+TK = {'DEFAULT': {
+    'fixed_wing': ['C-130J-30', 'F-16C'], 'rotary_wing': ['Mi-24P'],
+    'taskings': ['CAP', 'Logistics'],
+    'capabilities': {'C-130J-30': ['Logistics'], 'Mi-24P': ['LOGI'], 'C130': ['Logistics']},
+    'events': [{'key': 'friday', 'title': 'Friday Op', 'discord_event': 1580992561152000000},
+               {'key': 'sunday', 'title': 'Sunday Op', 'discord_event': 1580992561152000000 + 1234567}]}}
+f = checks.tasking(TK, {'friday': {'fixed_wing': ['C130', 'F-16C'], 'rotary_wing': ['Mi-24P'],
+                                   'taskings': ['CAP', 'LOGI']},
+                        'sunday': {'fixed_wing': ['C-130J-30'], 'rotary_wing': [], 'taskings': ['Logistics']}})
+texts = [(x.level, x.text) for x in f]
+eq("occurrence id fails, naming the post and the date",
+   [(l, 'Friday Op' in t and 'Fri 11 Dec 17:00Z' in t) for l, t in texts if 'discord_event' in t], [('fail', True)])
+eq("Friday's stale aircraft and tasking warn; Sunday is fine",
+   [(l, t.split(' offers')[0]) for l, t in texts if ' offers ' in t], [('warn', 'Friday Op'), ('warn', 'Friday Op')])
+eq("capabilities: unknown aircraft and unknown tasking warn",
+   sorted(t.split(' ')[0] for l, t in texts if t.startswith('capabilities')), ['capabilities', 'capabilities'])
+eq("pre-1.2 modules list still checked",
+   [x.level for x in checks.tasking({'DEFAULT': {'fixed_wing': ['F-16C']}}, {'default': {'modules': ['F-5']}})],
+   ['warn'])
+eq("all agree: ok", [x.level for x in checks.tasking(
+    {'DEFAULT': {'fixed_wing': ['F-16C'], 'taskings': ['CAP'], 'capabilities': {'F-16C': ['CAP']}}},
+    {'friday': {'fixed_wing': ['F-16C'], 'taskings': ['CAP']}})], ['ok'])
+
 failed = [r for r in results if not r[1]]
 for label, ok, detail in failed:
     print(' FAIL ', label, '--', detail)

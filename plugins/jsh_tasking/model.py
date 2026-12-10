@@ -12,7 +12,7 @@ from typing import Iterable, Optional
 WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
 
 #: Support roles always offered in the sign-up menu, next to the modules.
-SUPPORT_ROLES = ['GCI', 'Blue Tactical Commander', 'Package Planner']
+SUPPORT_ROLES = ['GCI', 'Blue Tactical Commander', 'Game Master']
 
 DEFAULT_MARKERS = {'unsure': '*', 'multiple': '+', 'winglead': '★'}
 

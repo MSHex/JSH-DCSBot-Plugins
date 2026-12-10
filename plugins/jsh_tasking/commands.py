@@ -306,7 +306,7 @@ class Tasking(Plugin):
                                        {**p, 'n': name})
                 if action == 'aircraft':
                     # value: {aircraft: [taskings]}. Replaces the aircraft only;
-                    # GCI / BTC / Planner are toggled separately.
+                    # GCI / BTC / Game Master are toggled separately.
                     await conn.execute(f"DELETE FROM jsh_tasking_roles WHERE {mine} AND role <> ALL(%(s)s)",
                                        {**p, 's': model.SUPPORT_ROLES})
                     for role, tasks in value.items():

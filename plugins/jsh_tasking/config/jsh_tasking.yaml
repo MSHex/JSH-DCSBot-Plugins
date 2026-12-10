@@ -19,7 +19,7 @@ DEFAULT:
 
   reset: MON 00:00                    # clear sign-ups and the channel, repost
   ping: MON 19:00                     # @pilot_roles
-  reminder: THU 19:00                 # @ everyone signed up or unsure, every event
+  reminder: THU 19:00                 # pings pilot_roles again, with links to every event
   grace_hours: 6                      # a ping missed by more than this is skipped
   keep_weeks: 8                       # sign-up history kept in the database
 

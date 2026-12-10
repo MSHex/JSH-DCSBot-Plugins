@@ -51,6 +51,31 @@ BAR_FULL, BAR_EMPTY = '▰', '▱'
 SPACER = '\n\u200b'
 
 
+#: DCS unit type -> the name pilots use. Anything not listed is shown as DCS
+#: names it.
+AIRFRAME_NAMES = {
+    'A-10A': 'A-10A', 'A-10C': 'A-10C', 'A-10C_2': 'A-10C II', 'A-4E-C': 'A-4E',
+    'AH-64D_BLK_II': 'AH-64D', 'AJS37': 'AJS-37', 'AV8BNA': 'AV-8B', 'Bf-109K-4': 'Bf 109 K-4',
+    'C-101CC': 'C-101CC', 'C-130J-30': 'C-130J', 'CH-47Fbl1': 'CH-47F', 'F-14A-135-GR': 'F-14A',
+    'F-14B': 'F-14B', 'F-15C': 'F-15C', 'F-15ESE': 'F-15E', 'F-16C_50': 'F-16C', 'F-4E-45MC': 'F-4E',
+    'F-5E-3': 'F-5E', 'F-86F Sabre': 'F-86F', 'FA-18C_hornet': 'F/A-18C', 'FW-190A8': 'Fw 190 A-8',
+    'FW-190D9': 'Fw 190 D-9', 'J-11A': 'J-11A', 'JF-17': 'JF-17', 'Ka-50': 'Ka-50', 'Ka-50_3': 'Ka-50 III',
+    'L-39C': 'L-39C', 'L-39ZA': 'L-39ZA', 'M-2000C': 'M-2000C', 'MB-339A': 'MB-339A',
+    'Mi-24P': 'Mi-24P', 'Mi-8MT': 'Mi-8MTV2', 'MiG-15bis': 'MiG-15bis', 'MiG-19P': 'MiG-19P',
+    'MiG-21Bis': 'MiG-21bis', 'MiG-29A': 'MiG-29A', 'MiG-29G': 'MiG-29G', 'MiG-29S': 'MiG-29S',
+    'Mirage-F1CE': 'Mirage F1CE', 'Mirage-F1EE': 'Mirage F1EE', 'MosquitoFBMkVI': 'Mosquito FB VI',
+    'OH58D': 'OH-58D', 'P-47D-30': 'P-47D', 'P-51D': 'P-51D', 'P-51D-30-NA': 'P-51D',
+    'SA342L': 'SA342L Gazelle', 'SA342M': 'SA342M Gazelle', 'SpitfireLFMkIX': 'Spitfire LF Mk IX',
+    'Su-25': 'Su-25', 'Su-25T': 'Su-25T', 'Su-27': 'Su-27', 'Su-33': 'Su-33', 'UH-1H': 'UH-1H',
+    'Yak-52': 'Yak-52',
+}
+
+
+def airframe_name(unit_type: str) -> str:
+    """'FA-18C_hornet' -> 'F/A-18C'; an unknown type is returned unchanged."""
+    return AIRFRAME_NAMES.get(unit_type, unit_type)
+
+
 def progress_bar(current: float, required: float, width: int = 10) -> str:
     """'▰▰▰▰▰▰▱▱▱▱ 67%'. Rounds down, so the bar is full only once the
     requirement is met, never at 99.6%."""

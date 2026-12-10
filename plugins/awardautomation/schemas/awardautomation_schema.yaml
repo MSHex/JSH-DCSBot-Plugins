@@ -612,8 +612,32 @@ schema;element_schema:
     notify_channel:
       type: int
       nullable: false
-      desc: Discord channel id that announces awards. Omit for no announcement.
+      desc: Discord channel id that announces awards. Omit for no announcement. Superseded by announce.channel.
       example: '112233445566778899'
+    announce:
+      type: map
+      nullable: false
+      mapping:
+        channel:
+          type: int
+          nullable: false
+          desc: Discord channel id (General, say) where every Logbook award and qualification is congratulated with its ribbon, whether automatic or granted by hand. Defaults to notify_channel.
+          example: '112233445566778899'
+        awards:
+          type: bool
+          nullable: false
+          desc: Announce awards.
+          example: 'true'
+        qualifications:
+          type: bool
+          nullable: false
+          desc: Announce qualifications, including renewals.
+          example: 'true'
+        lookback_hours:
+          type: float
+          nullable: false
+          desc: Grants older than this when first seen (the bot was down, say) are recorded without a post.
+          example: '72'
     rules:
       type: map
       nullable: false

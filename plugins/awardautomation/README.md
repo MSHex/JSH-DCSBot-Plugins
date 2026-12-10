@@ -309,8 +309,18 @@ locked at their first scan.
 
 ## Announcing awards in a channel
 
-Set `notify_channel` to a Discord channel ID (your general chat, say) and
-every automatic award is posted there, mentioning the pilot. `notify_pilot`
+Set `announce.channel` (or the older `notify_channel`) to a Discord channel
+ID — General, say — and every Logbook award and qualification is congratulated
+there, **whether AwardAutomation, jsh_cq, jsh_awards or an admin's `/award`
+granted it**. The card mentions the pilot, shows the award's ribbon (drawn by
+the Logbook, as on `/pilot status`) and picture, the citation, credits paid and
+who signed it off. Qualification renewals are announced as renewals.
+`announce.awards` / `announce.qualifications` switch either off.
+
+Each grant is posted once (`awardautomation_announced`). On the first start
+everything already in the Logbook is recorded silently, and anything older than
+`announce.lookback_hours` when first seen is skipped. Pilots who used
+jsh_ranks' `/rankup-ping off` get the card without the ping. `notify_pilot`
 controls the DM separately.
 
 ## Revoking an automatic award (1.10)

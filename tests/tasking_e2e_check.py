@@ -522,14 +522,14 @@ async def main():
     name1 = next((n for n in dead_pool if f"You lead **{n} 1**" in lead), None)
     check(name1 is not None and 'DEAD/CAP' in lead, f"random callsign from the DEAD pool ({lead})")
     title1 = f"{name1} 1 · DEAD/CAP · mixed"
-    check(packages().get(title1) == '1-1 ★ Curse — F/A-18C\n*3 open*',
+    check(packages().get(title1) == '1-1 ★ Curse — F/A-18C\n*3 open*' and packages().get('Packages') == '1 flight · 1 seat taken · 3 open',
           f"the flight on the post ({packages()})")
 
     await join(2, 'Papa', title1)
     await join(4, 'Kite', title1)
     check(packages().get(title1) == '1-1 ★ Curse — F/A-18C\n1-3 Papa — F-16C\n1-4 Kite — F-16C\n*1 open*',
           f"one type per element: the F-16s take 1-3 and 1-4 ({packages().get(title1)!r})")
-    check(any(k.startswith('Packages (1 flight · 3 seats taken · 1 open)') for k in packages()), "the heading counts")
+    check(packages().get('Packages') == '1 flight · 3 seats taken · 1 open', "the heading counts, with no blank line")
 
     done, _, _ = await create(2, 'Papa', None, ['DEAD'], None, similar=True)
     name2 = next((n for n in dead_pool if f"You lead **{n} 1**" in said(done)), None)

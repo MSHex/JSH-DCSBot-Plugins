@@ -292,8 +292,9 @@ class TestFlights:
         flights = [flight(1, [(1, 1, 'Red', 'F-16C'), (2, 2, 'Curse', 'F/A-18C')]),
                    flight(2, [(1, 3, 'Goku', 'Ka-50')], taskings=('CAS',), primary='CAS', callsign='Apache')]
         names = [n for n, _, _ in model.fields(EVENT, [], flights, {}, [])]
-        assert names[:4] == ['Packages (2 flights · 3 seats taken · 5 open)', 'Weasel 1 · SEAD/DEAD · mixed',
-                             'Apache 1 · CAS · mixed', '\u200b']
+        assert names[:4] == ['Packages', 'Weasel 1 · SEAD/DEAD · mixed', 'Apache 1 · CAS · mixed', '\u200b']
+        # The count is the heading's text: no blank placeholder line under it.
+        assert model.fields(EVENT, [], flights, {}, [])[0][1] == '2 flights · 3 seats taken · 5 open'
 
     def test_many_flights_fold_into_lines_within_25_fields(self):
         t = model.Tasking(fixed_wing=[f'M{i}' for i in range(10)], taskings=['CAP'], time=1)

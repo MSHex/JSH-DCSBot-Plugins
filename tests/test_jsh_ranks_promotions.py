@@ -160,6 +160,11 @@ E3 = 'Private First Class (E-3)'
 f = p.fields_for('<@7>', 'Pupster', 'Airman (E-2)', E3)
 eq("the bare rank name drops the code", f['rank'], 'Private First Class')
 parts = p.embed_parts({}, **f)
+eq("the ping hint is the default footer", parts['footer'], "Don't want the ping? /rankup-ping off")
+eq("under a configured footer", p.embed_parts({'footer': 'Fly safe.'}, **f)['footer'],
+   "Fly safe.\nDon't want the ping? /rankup-ping off")
+eq("ping_hint: false hides it", p.embed_parts({'ping_hint': False}, **f)['footer'], None)
+eq("and leaves a configured footer", p.embed_parts({'ping_hint': False, 'footer': 'X'}, **f)['footer'], 'X')
 eq("default title, like the screenshot", parts['title'], 'Promoted to Private First Class · E-3')
 eq("default description", parts['description'], '<@7> reached **E-3**.')
 eq("no override, no insignia from config (the badge is used)", parts['insignia'], None)

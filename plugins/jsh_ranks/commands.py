@@ -3,12 +3,12 @@ import discord
 import json
 import os
 
-from core import Plugin, Group, utils, Server, Status
+from core import Plugin, Group, utils, Server, Status, command
 from discord import app_commands
 from discord.ext import commands, tasks
 from psycopg.rows import dict_row
 from services.bot import DCSServerBot
-from typing import Optional
+from typing import Literal, Optional
 
 from . import decay, grants, promotions, slots
 from .listener import RanksEventListener
@@ -550,6 +550,27 @@ class Ranks(Plugin[RanksEventListener]):
         await self.bot.wait_until_ready()
 
     # ------------------------------------------------------------ commands
+    async def ping_off(self, discord_id: int) -> bool:
+        async with self.apool.connection() as conn:
+            cursor = await conn.execute("SELECT 1 FROM jsh_ranks_ping_off WHERE discord_id = %s", (discord_id,))
+            return await cursor.fetchone() is not None
+
+    @command(name='rankup-ping', description='Turn the ping on your rank-up announcements on or off')
+    @app_commands.guild_only()
+    @app_commands.describe(ping='off: your rank-ups are still posted, without pinging you')
+    async def rankup_ping(self, interaction: discord.Interaction, ping: Literal['on', 'off']):
+        await interaction.response.defer(ephemeral=True)
+        async with self.apool.connection() as conn:
+            if ping == 'off':
+                await conn.execute("INSERT INTO jsh_ranks_ping_off (discord_id) VALUES (%s) "
+                                   "ON CONFLICT DO NOTHING", (interaction.user.id,))
+            else:
+                await conn.execute("DELETE FROM jsh_ranks_ping_off WHERE discord_id = %s",
+                                   (interaction.user.id,))
+        await interaction.followup.send(
+            "Rank-up pings are **off**: your promotions are still posted, without a ping."
+            if ping == 'off' else "Rank-up pings are **on**.", ephemeral=True)
+
     ranks = Group(name="ranks", description="Discord ranks inside the mission")
 
     @ranks.command(description='Show the rank level each player currently has in the mission')
@@ -659,15 +680,21 @@ class Ranks(Plugin[RanksEventListener]):
                              f"{member.display_name}'s rank-up to {new} was not posted.")
             return
         fields = promotions.fields_for(member.mention, member.display_name, old, new)
+        quiet = await self.ping_off(member.id)
         # Mention the pilot only: a template that names a role or @everyone
-        # must not ping the whole server.
-        allowed = discord.AllowedMentions(users=[member], roles=False, everyone=False)
+        # must not ping the whole server. A pilot who turned pings off is
+        # still named, just not notified.
+        allowed = discord.AllowedMentions(users=[] if quiet else [member], roles=False, everyone=False)
         try:
             if settings.get('style', 'embed') == 'text':
-                await channel.send(promotions.message(settings.get('message'), **fields),
-                                   allowed_mentions=allowed)
+                text = promotions.message(settings.get('message'), **fields)
+                if settings.get('ping_hint', True):
+                    text += f"\n-# {promotions.PING_HINT}"      # Discord's small subtext
+                await channel.send(text, allowed_mentions=allowed)
             else:
-                await channel.send(member.mention, embed=self._promotion_embed(
+                # The mention in the embed shows the name; only message
+                # content pings, so a quiet pilot gets none.
+                await channel.send(None if quiet else member.mention, embed=self._promotion_embed(
                     member, new, settings, fields), allowed_mentions=allowed)
         except discord.DiscordException as ex:
             self.log.warning(f"JSH Ranks: could not post {member.display_name}'s "

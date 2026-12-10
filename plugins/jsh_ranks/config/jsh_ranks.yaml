@@ -219,6 +219,7 @@ DEFAULT:
   #   #   E-3: "https://example.com/insignia/e3.png"
   #   # colour: "#F1C40F"           # else the rank role's colour, else gold
   #   # footer: "Fly safe, come home."
+  #   # ping_hint: false            # hide "Don't want the ping? /rankup-ping off"
   #   # style: text
   #   # message: "Congratulations {mention}, you ranked up from {old_rank} to {new_rank}!"
 

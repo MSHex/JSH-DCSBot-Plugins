@@ -604,6 +604,17 @@ schema;element_schema:
       desc: On first run, grant awards to pilots who already qualify rather than only to those who qualify
         from now on.
       example: 'false'
+    manual_rewards:
+      type: map
+      nullable: false
+      desc: Credits paid when a Logbook award is granted outside AwardAutomation's rules, by an admin's /award grant or another plugin. Keyed by award name (any case) or award ID. Each grant is paid once and taken back if the award is revoked. Grants older than announce.lookback_hours when first seen are not paid.
+      example: '{Legion of Merit: 2000}'
+      mapping:
+        regex;(.+):
+          type: int
+          nullable: false
+          desc: Campaign credits for one grant of this award.
+          example: '2000'
     notify_pilot:
       type: bool
       nullable: false

@@ -67,6 +67,7 @@ loose list per aircraft. The flight lead **replaces** the per-tasking winglead.
 | Does a 1-ship count? | **Yes, for now.** |
 | Keep the winglead per tasking? | **No.** The flight lead replaces it: the Winglead button, the "Taskings / Winglead" field and `jsh_tasking_leads` go. |
 | Multirole flights? | **Yes.** The creator picks the flight's tasking(s), one or several. |
+| Same or mixed aircraft? | **The creator chooses**, per flight: **Similar** (every seat flies the lead's aircraft, e.g. a 4-ship of F-16s) or **Dissimilar** (any aircraft that can fly one of the taskings, e.g. F/A-18 + F-16). |
 
 **Where it goes.** The post's "Taskings / Winglead ★" field is replaced by a
 **Packages** section, one line or block per flight:
@@ -103,11 +104,16 @@ The aircraft columns underneath stay as they are.
   - 1-4 element wingman
 - **1–4 seats.** The pilot in seat 1 is the flight lead (★). If the lead leaves,
   seat 2 moves up.
-- **Mixed aircraft are normal** (F/A-18 + F-16, F-15C + F-15E). Each seat
+- **Similar or dissimilar, chosen by the creator.** A **Similar** flight
+  takes only the lead's aircraft type (Viper 1: four F-16Cs). A **Dissimilar**
+  flight takes mixed aircraft (F/A-18 + F-16, F-15C + F-15E). The post shows
+  which (`Viper 1 · CAP · F-16C only`). If the lead leaves a Similar flight,
+  the next seat's aircraft is the same type anyway. Each seat
   records **which of the pilot's signed-up aircraft** it is for; joining asks
   which, if the pilot signed up with more than one. That is also how one pilot
   in two flights shows which module is in each.
-- **Who can join**: the seat's aircraft must fly **at least one** of the
+- **Who can join**: in a Similar flight, the lead's aircraft only; in either
+  kind, the seat's aircraft must fly **at least one** of the
   flight's taskings (`capabilities`). In a CAP/Strike package, an F-15C takes
   the CAP and an F-15E the Strike. The seat shows which part each flies only
   if it can't fly all of them (`F-15C [CAP]`).
@@ -117,9 +123,10 @@ The aircraft columns underneath stay as they are.
 - **Create a flight** (anyone): pick the flight's tasking(s), which are only
   ones your aircraft can fly, then a callsign from the pool. The first tasking's
   pool comes first; the next free number is added (`Weasel 1`, then
-  `Weasel 2`). Submit. You're seat 1, the flight lead.
+  `Weasel 2`). Then **Similar** or **Dissimilar**, then Submit. You're seat 1,
+  the flight lead, with the aircraft you chose for it.
 - **Join a flight**: a menu of flights with open seats that your aircraft can
-  fly; join the first free seat. You can be in several flights per event
+  fly (a Similar flight only appears to pilots signed up with its type); join the first free seat. You can be in several flights per event
   (one seat in each), e.g. flying two modules in one mission.
 - **Leave**: frees your seat; seat 2 moves up to lead. An empty flight
   disappears.
@@ -147,7 +154,7 @@ Matching DCS's names means the callsign on the board can be the one set in
 the mission's flight, so a pilot hears the same name on the radio.
 
 **Data.** New table `jsh_tasking_flights (week, event, flight_id, taskings
-TEXT[], callsign, number, created_by)` with `UNIQUE (week, event, callsign,
+TEXT[], callsign, number, similar BOOLEAN, created_by)` with `UNIQUE (week, event, callsign,
 number)`, and `jsh_tasking_flight_seats (week, event, flight_id, seat 1–4,
 discord_id)` with `UNIQUE (flight_id, discord_id)` (one seat per flight; a
 pilot may hold seats in several flights). Each seat stores its

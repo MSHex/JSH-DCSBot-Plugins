@@ -155,19 +155,24 @@ the **role** pool of the flight's first tasking. These come from real
 exercise callsigns (Nellis/Red Flag, USAF rescue, the DCS defaults), screened
 to keep the radio clear:
 
-| Role | Callsigns |
-| --- | --- |
-| CAP | Eagle, Raptor, Cobra, Fang, Conan, Vegas, Cylon, Pulsar, Blade, Breaker, Snake, Lizard, Cheetah, Bengal, Falcon |
-| Escort | Saber, Knight, Shield, Pistol, Talon, Razor, Spear, Bobcat, Badger, Bullet, Ghost, Banshee |
-| SEAD | Weasel, Wookie, Stinger, Brat, Harley, Psycho, Tiger, Ringo, Sluggo, Tron |
-| DEAD | Reaper, Hammer, Maul, Anvil, Axe, Brutus, Killer, Evil, Digger, Crunch |
-| Strike | Iron, Raider, Brick, Dice, Rocket, Pecos, Gamble, Bat, Hoss, Sword, Congo, Magpie |
-| CAS | Hawg, Hog, Boar, Cannon, Death, Bronco, Duster, Cuda, Dozer, Archer |
-| Recon | Snoop, Hoover, Topcat, Sleepy, Pinyon, Nail, Ferret, Eyeball, Argus, Aspen |
-| Logistics | Herky, Reach, Ascot, Boxcar, Cargo, Heavy, Atlas, Kong, Wombat, Summit, Outlaw, Mover |
-| CSAR | Jolly, Pedro, Sandy, King, Dustoff, Fever, Hover, Tarzan, Angel, Crown, Dusty |
-| Attack helicopters | Apache, Gunslinger, Palehorse, Mongoose, Crazyhorse, Blackhawk, Commando, Airwolf |
-| GCI / AWACS (support) | Chalice, Disco, Bandsaw, Sentry, Goliath, Showtime, Baron, Scout, Checkmate, Backstop |
+| Role | Callsigns | Background |
+| --- | --- | --- |
+| CAP | Eagle, Raptor, Hunter, Phantom, Ghostrider, Victory, Cobra, Fang, Vegas, Cylon, Bengal, Falcon | USAF F-15/F-22 and USN F-14/F-4 squadron names; Nellis air-to-air |
+| Escort | Saber, Knight, Shield, Guardian, Lancer, Pistol, Razor, Spear, Bullet, Ghost, Banshee, Bobcat | Nellis / Red Flag strike escorts |
+| SEAD | Weasel, Wild, Stinger, Venom, Brat, Harley, Psycho, Tiger, Ringo, Sluggo, Tron, Zapper | USAF Wild Weasel, Nellis SEAD and EW |
+| DEAD | Reaper, Hammer, Maul, Anvil, Axe, Brutus, Havoc, Doom, Crunch, Digger | Strike and JTAC names |
+| Strike | Iron, Raider, Rocket, Brick, Dice, Pecos, Gamble, Sword, Dude, Chief, Thunder, Bolt | USAF F-15E (Dude, Rocket, Chief), Red Flag interdiction |
+| CAS | Hawg, Boar, Tusk, Cannon, Bronco, Duster, Warthog, Devil, Bulldog, Death, Cuda | USAF A-10; USMC attack squadrons (Devil, Bulldog) |
+| Recon / FAC | Nail, Covey, Misty, Snoop, Hoover, Topcat, Pinyon, Argus, Aspen, Cobalt | USAF forward air controllers (Nail, Covey, Misty); RC-135 / U-2 |
+| Logistics | Herky, Reach, Boxcar, Atlas, Hook, Pegasus, Workhorse, Mover, Outlaw, Summit, Camel, Wombat | USAF airlift (Reach, Herky); CH-47 (Hook); USMC assault support |
+| CSAR | Jolly, Pedro, Sandy, King, Kingfish, Dustoff, Fever, Tarzan, Angel, Pararescue | USAF rescue (Jolly, Pedro, King, Sandy); US Army medevac (Dustoff) |
+| Attack helicopters | Apache, Gunslinger, Palehorse, Gunfighter, Scarface, Vengeance, Mongoose, Crazyhorse, Bootleg, Sioux | US Army AH-64; USMC light attack (Gunfighter, Scarface, Vengeance) |
+| GCI (support) | Red Crown, Chalice, Disco, Bandsaw, Sentry, Goliath, Showtime, Baron, Scout, Checkmate, Backstop, Watchdog | USN "Red Crown" GCI; E-3 AWACS names other than DCS's AI ones |
+
+The "Background" column says where a name comes from, as traditional and
+widely-known callsigns and unit nicknames. It is not a claim about which unit
+flies under it today. 123 names, no duplicates across roles, checked against
+the screened-out list below.
 
 **Screened out** of every pool:
 

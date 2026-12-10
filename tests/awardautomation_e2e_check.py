@@ -136,6 +136,8 @@ def install_stubs():
             return lambda *a, **k: None
 
     discord.Interaction = discord.Member = object
+    discord.File = lambda fp, filename=None: ('file', filename)
+    discord.AllowedMentions = lambda **k: k
     discord.Embed = Embed
     discord.Forbidden = discord.HTTPException = Exception
     discord.Color = types.SimpleNamespace(blue=lambda: 0, gold=lambda: 0, green=lambda: 0,
@@ -546,6 +548,53 @@ async def main():
     await scenario('10c. jsh_csar not installed', s10c, config(),
                    lambda p, r: check('24' not in awards('medic') and not any(l[0] in ('error', 'exception') for l in p.log.lines),
                                       'no jsh_csar table: no medal, no error'))
+
+    # ------------------------------------------------------------ announcements
+    print('\n11. announcements: every Logbook award and qualification, however granted')
+    fresh_db()
+    pilot('ace', 'Ace'); pilot('admin', 'Admin'); pilot('quiet', 'Quiet')
+    psql("""UPDATE logbook_awards SET ribbon_colors = '["#ff0000","#0000ff"]', image_url = 'https://x/afc.png' WHERE id = 12;
+            INSERT INTO logbook_pilot_awards (player_ucid, award_id, granted_by, granted_at)
+            VALUES ('ace', 14, 'admin', (NOW() AT TIME ZONE 'utc') - INTERVAL '30 days');""")
+    sent = []
+
+    class Chan:
+        async def send(self, **k):
+            sent.append(k)
+    members = {'ace': types.SimpleNamespace(id=1, mention='<@1>', display_name='Ace',
+                                            display_avatar=types.SimpleNamespace(url='a')),
+               'quiet': types.SimpleNamespace(id=2, mention='<@2>', display_name='Quiet',
+                                              display_avatar=types.SimpleNamespace(url='q'))}
+    cfg = config(); cfg['announce'] = {'channel': 99}
+    p11 = make_plugin(cfg)
+    async def member(ucid):
+        return members.get(ucid)
+    p11.bot.get_member_by_ucid = member
+    p11.bot.get_channel = lambda i: Chan() if i == 99 else None
+    p11.bot.plugins = {}
+    p11._ribbon = lambda name, colors: b'png'
+    check(await p11.announce_new() == 0 and not sent, 'first run: the award already in the Logbook is not announced')
+    psql("""INSERT INTO logbook_pilot_awards (player_ucid, award_id, granted_by, granted_at, citation)
+            VALUES ('ace', 12, 'admin', NOW() AT TIME ZONE 'utc', 'For valour');
+            INSERT INTO logbook_pilot_qualifications (player_ucid, qualification_id, granted_by, granted_at)
+            VALUES ('quiet', 15, 'admin', NOW() AT TIME ZONE 'utc');
+            CREATE TABLE jsh_ranks_ping_off (discord_id BIGINT PRIMARY KEY); INSERT INTO jsh_ranks_ping_off VALUES (2);""")
+    n = await p11.announce_new()
+    check(n == 2 and len(sent) == 2, f'a manual award and a qualification are both announced (got {n})')
+    award = next((k for k in sent if k.get('file')), {})
+    check(award.get('content') == '<@1>' and award.get('file') == ('file', 'ribbon.png'),
+          f"the award pings the pilot and carries the ribbon (got {award})")
+    qual = next((k for k in sent if not k.get('file')), {})
+    check(qual.get('content') is None and qual.get('allowed_mentions', {}).get('users') == [],
+          f"a pilot with pings off is not pinged (got {qual})")
+    sent.clear()
+    check(await p11.announce_new() == 0 and not sent, 'nothing is announced twice')
+    psql("""INSERT INTO logbook_pilot_awards (player_ucid, award_id, granted_at)
+            VALUES ('ace', 17, (NOW() AT TIME ZONE 'utc') - INTERVAL '10 days');""")
+    check(await p11.announce_new() == 0 and not sent, 'a grant older than lookback_hours is recorded, not posted')
+    psql("""UPDATE logbook_pilot_qualifications SET granted_at = NOW() AT TIME ZONE 'utc' + INTERVAL '1 second'
+            WHERE player_ucid = 'quiet';""")
+    check(await p11.announce_new() == 1 and len(sent) == 1, 'a renewed qualification is announced again')
 
     print()
     print(f'{len(fails)} failure(s)' if fails else 'all AwardAutomation end-to-end checks passed')

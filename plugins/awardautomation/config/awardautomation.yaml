@@ -23,6 +23,13 @@ DEFAULT:
   notify_pilot: true
   # Optional Discord channel ID for public award announcements.
   # notify_channel: 123456789012345678
+  # Congratulate every Logbook award and qualification (automatic or granted
+  # by hand) in this channel, with the ribbon. Defaults to notify_channel.
+  # announce:
+  #   channel: 123456789012345678
+  #   awards: true
+  #   qualifications: true
+  #   lookback_hours: 72
 
   rules:
     combat_readiness:

@@ -1,5 +1,8 @@
 import asyncio
+import io
+import json
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, cast
 
 import discord
@@ -9,6 +12,7 @@ from discord.ext import tasks
 from psycopg.rows import dict_row
 from services.bot import DCSServerBot
 
+from . import announce
 from .rules import (
     CycleAction,
     CycleState,
@@ -153,10 +157,198 @@ class AwardAutomation(Plugin):
             interval = max(1, int(self.get_config().get('scan_interval_minutes', 1)))
             self.reconcile.change_interval(minutes=interval)
             utils.safe_start(self.reconcile)
+            if self.announce_channel_id():
+                utils.safe_start(self.announcer)
 
     async def cog_unload(self) -> None:
         await utils.safe_cancel(self.reconcile)
+        await utils.safe_cancel(self.announcer)
         await super().cog_unload()
+
+    # ------------------------------------------------------------ announcements
+    def announce_cfg(self) -> dict:
+        return self.get_config().get('announce') or {}
+
+    def announce_channel_id(self) -> int | None:
+        """`announce.channel`, else the older `notify_channel`."""
+        value = self.announce_cfg().get('channel') or self.get_config().get('notify_channel')
+        return int(value) if value else None
+
+    @tasks.loop(minutes=1)
+    async def announcer(self):
+        try:
+            await self.announce_new()
+        except Exception:
+            self.log.exception("AwardAutomation announcements failed; retrying in a minute.")
+
+    @announcer.before_loop
+    async def before_announcer(self):
+        await self.bot.wait_until_ready()
+
+    async def announce_new(self, now: datetime | None = None) -> int:
+        """
+        Post a congratulation card for every Logbook award and qualification
+        not announced yet, whoever gave it. Each row is claimed in
+        awardautomation_announced before it is posted, so it goes out once.
+        On the first run, and for anything older than `lookback_hours`, rows
+        are recorded without a post.
+        """
+        channel_id = self.announce_channel_id()
+        channel = self.bot.get_channel(channel_id) if channel_id else None
+        if not channel or not hasattr(channel, 'send'):
+            if channel_id:
+                self.log.warning("AwardAutomation announcement channel %s was not found.", channel_id)
+            return 0
+        cfg = self.announce_cfg()
+        now = now or datetime.now(timezone.utc)
+        lookback = float(cfg.get('lookback_hours', 72))
+        posted = 0
+        kinds = [k for k, on in (('award', cfg.get('awards', True)), ('qualification', cfg.get('qualifications', True)))
+                 if on]
+        async with self.apool.connection() as conn:
+            async with conn.cursor(row_factory=dict_row) as cursor:
+                ping_off = await self._ping_off(cursor)
+                for kind in kinds:
+                    await self._baseline(cursor, kind)
+                    for row in await self._unannounced(cursor, kind):
+                        await cursor.execute("""
+                            INSERT INTO awardautomation_announced (kind, player_ucid, item_id, granted_at)
+                            VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING kind
+                        """, (kind, row['player_ucid'], row['item_id'], row['granted_at']))
+                        if not await cursor.fetchone():
+                            continue                     # someone else got it
+                        if announce.too_old(row['granted_at'], now, lookback):
+                            continue
+                        try:
+                            await self._post_card(channel, kind, row, ping_off)
+                            posted += 1
+                        except (discord.Forbidden, discord.HTTPException) as ex:
+                            self.log.warning("AwardAutomation could not announce %s for %s: %s",
+                                             row['name'], row['player_ucid'], ex)
+        return posted
+
+    @staticmethod
+    async def _ping_off(cursor) -> set[int]:
+        """Pilots who switched rank-up pings off with jsh_ranks' /rankup-ping off."""
+        await cursor.execute("SELECT to_regclass('jsh_ranks_ping_off') IS NOT NULL AS present")
+        if not (await cursor.fetchone())['present']:
+            return set()
+        await cursor.execute("SELECT discord_id FROM jsh_ranks_ping_off")
+        return {int(r['discord_id']) for r in await cursor.fetchall()}
+
+    @staticmethod
+    async def _baseline(cursor, kind: str) -> None:
+        """First run for this kind: everything already in the Logbook is old news."""
+        await cursor.execute("""
+            INSERT INTO awardautomation_announce_started (kind) VALUES (%s)
+            ON CONFLICT DO NOTHING RETURNING kind
+        """, (kind,))
+        if not await cursor.fetchone():
+            return
+        table, item = (('logbook_pilot_awards', 'award_id') if kind == 'award'
+                       else ('logbook_pilot_qualifications', 'qualification_id'))
+        await cursor.execute(f"""
+            INSERT INTO awardautomation_announced (kind, player_ucid, item_id, granted_at, posted)
+            SELECT %s, player_ucid, {item}, granted_at, FALSE FROM {table}
+            ON CONFLICT DO NOTHING
+        """, (kind,))
+
+    @staticmethod
+    async def _unannounced(cursor, kind: str) -> list[dict]:
+        if kind == 'award':
+            await cursor.execute("""
+                SELECT pa.player_ucid, pa.award_id AS item_id, pa.granted_at, pa.citation,
+                       a.name, a.image_url, a.ribbon_colors, g.name AS granted_by_name,
+                       l.credited_amount, p.name AS pilot_name,
+                       (SELECT COUNT(*) FROM logbook_pilot_awards o
+                         WHERE o.player_ucid = pa.player_ucid AND o.award_id = pa.award_id
+                           AND o.granted_at <= pa.granted_at) AS repeat
+                FROM logbook_pilot_awards pa
+                JOIN logbook_awards a ON a.id = pa.award_id
+                LEFT JOIN players p ON p.ucid = pa.player_ucid
+                LEFT JOIN players g ON g.ucid = pa.granted_by
+                LEFT JOIN awardautomation_ledger l
+                       ON l.player_ucid = pa.player_ucid AND l.award_id = pa.award_id
+                      AND l.award_granted_at = pa.granted_at
+                WHERE NOT EXISTS (SELECT 1 FROM awardautomation_announced x
+                                  WHERE x.kind = 'award' AND x.player_ucid = pa.player_ucid
+                                    AND x.item_id = pa.award_id AND x.granted_at = pa.granted_at)
+                ORDER BY pa.granted_at LIMIT 25
+            """)
+        else:
+            await cursor.execute("""
+                SELECT pq.player_ucid, pq.qualification_id AS item_id, pq.granted_at, pq.expires_at,
+                       q.name, q.description, q.aircraft_type, g.name AS granted_by_name, p.name AS pilot_name,
+                       EXISTS (SELECT 1 FROM awardautomation_announced r
+                               WHERE r.kind = 'qualification' AND r.player_ucid = pq.player_ucid
+                                 AND r.item_id = pq.qualification_id AND r.granted_at < pq.granted_at) AS renewed
+                FROM logbook_pilot_qualifications pq
+                JOIN logbook_qualifications q ON q.id = pq.qualification_id
+                LEFT JOIN players p ON p.ucid = pq.player_ucid
+                LEFT JOIN players g ON g.ucid = pq.granted_by
+                WHERE NOT EXISTS (SELECT 1 FROM awardautomation_announced x
+                                  WHERE x.kind = 'qualification' AND x.player_ucid = pq.player_ucid
+                                    AND x.item_id = pq.qualification_id AND x.granted_at = pq.granted_at)
+                ORDER BY pq.granted_at LIMIT 25
+            """)
+        return await cursor.fetchall()
+
+    async def _post_card(self, channel, kind: str, row: dict, ping_off: set[int]) -> None:
+        member = await self.bot.get_member_by_ucid(row['player_ucid'])
+        pilot = member.display_name if member else (row.get('pilot_name') or row['player_ucid'])
+        quiet = not member or member.id in ping_off
+        hint = bool(member) and 'jsh_ranks' in getattr(self.bot, 'plugins', {})
+        if kind == 'award':
+            colors = row.get('ribbon_colors')
+            if isinstance(colors, str):
+                try:
+                    colors = json.loads(colors)
+                except (TypeError, ValueError):
+                    colors = None
+            card = announce.award_card(
+                pilot=pilot, mention=member.mention if member else None, award=row['name'],
+                citation=row.get('citation'), credits=row.get('credited_amount'),
+                granted_by=row.get('granted_by_name'), image_url=row.get('image_url'),
+                ribbon_colors=colors, repeat=int(row.get('repeat') or 1), ping_hint=hint)
+        else:
+            card = announce.qualification_card(
+                pilot=pilot, mention=member.mention if member else None, qualification=row['name'],
+                expires_at=row.get('expires_at'), granted_by=row.get('granted_by_name'),
+                description=row.get('description'), aircraft=row.get('aircraft_type'),
+                renewed=bool(row.get('renewed')), ping_hint=hint)
+        embed = discord.Embed(title=card.title, description=card.description, color=discord.Color.gold())
+        if member:
+            embed.set_author(name=member.display_name, icon_url=member.display_avatar.url)
+        for name, value in card.fields:
+            embed.add_field(name=name, value=value, inline=True)
+        if card.thumbnail:
+            embed.set_thumbnail(url=card.thumbnail)
+        if card.footer:
+            embed.set_footer(text=card.footer)
+        file = None
+        if card.ribbon:
+            ribbon = await asyncio.to_thread(self._ribbon, *card.ribbon)
+            if ribbon:
+                file = discord.File(io.BytesIO(ribbon), filename='ribbon.png')
+                embed.set_image(url='attachment://ribbon.png')
+        # Only the pilot may be pinged, and not if they switched pings off.
+        allowed = discord.AllowedMentions(users=[member] if member and not quiet else [], roles=False,
+                                          everyone=False)
+        kwargs = dict(content=None if quiet else member.mention, embed=embed, allowed_mentions=allowed)
+        if file:
+            kwargs['file'] = file
+        await channel.send(**kwargs)
+
+    @staticmethod
+    def _ribbon(name: str, colors: list) -> bytes | None:
+        """The award's ribbon, drawn by the Logbook as on /pilot status."""
+        try:
+            from plugins.logbook.utils.ribbon import create_ribbon_rack, HAS_IMAGING
+        except ImportError:
+            return None
+        if not HAS_IMAGING:
+            return None
+        return create_ribbon_rack([(name, colors, 1)], ribbons_per_row=1, scale=2.0)
 
     @staticmethod
     def repeats(rule_key: str, rule: dict[str, Any]) -> bool:
@@ -1533,7 +1725,9 @@ class AwardAutomation(Plugin):
             except (discord.Forbidden, discord.HTTPException):
                 self.log.debug("Could not DM automatic award to %s.", pilot_name)
 
-        channel_id = config.get('notify_channel')
+        # The announcer posts every Logbook award, this one included, with its
+        # ribbon; posting here too would show it twice.
+        channel_id = None if self.announce_channel_id() else config.get('notify_channel')
         if channel_id:
             channel = self.bot.get_channel(int(channel_id))
             if channel and hasattr(channel, 'send'):

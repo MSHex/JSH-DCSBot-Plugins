@@ -388,32 +388,49 @@ class Flight:
         return ' · '.join(x for x in (f"{self.callsign} {self.number}", '/'.join(self.roles), kind) if x)
 
 
-#: The longest radio entry: "251.000 MHz".
-RADIO_MAX = 11
+#: The longest radio entry the lead may type: "251.000 MHz CH 126".
+RADIO_MAX = 20
+RADIO_MHZ = (30.0, 400.0)
+RADIO_CHANNELS = (1, 126)
 
 
 def parse_radio(text: str) -> str:
     """
-    A flight's intraflight radio, tidied: a frequency as '251.000 MHz'
-    (30-400 MHz, up to three decimals) or a channel as '12 CH' (1-99).
-    '' clears it. Raises ValueError for anything else.
+    A flight's intraflight radio, tidied to '251.000 MHz', 'CH 12', or both
+    ('251.000 MHz · CH 12'). A frequency is 30-400 MHz with up to three
+    decimals; a channel is 1-126. A decimal point or 'MHz' marks a frequency,
+    'CH' a channel; a bare whole number is a channel up to 126 and a
+    frequency above. '' clears it. Raises ValueError for anything else.
     """
     import re
     raw = (text or '').strip()
     if not raw:
         return ''
     if len(raw) > RADIO_MAX:
-        raise ValueError(f"at most {RADIO_MAX} characters, like 251.000 MHz or 12 CH")
-    m = re.fullmatch(r'(?i)(\d{2,3})(?:[.,](\d{1,3}))?\s*(?:mhz)?', raw)
-    if m and ('.' in raw or ',' in raw or 'mhz' in raw.lower() or len(m.group(1)) == 3):
-        whole, frac = int(m.group(1)), (m.group(2) or '').ljust(3, '0')
-        if not 30 <= whole + int(frac) / 1000 <= 400:
-            raise ValueError("a frequency between 30.000 and 400.000 MHz")
-        return f"{whole}.{frac} MHz"
-    m = re.fullmatch(r'(?i)(?:ch(?:an(?:nel)?)?\s*)?(\d{1,2})\s*(?:ch)?', raw)
-    if m and 1 <= int(m.group(1)) <= 99:
-        return f"{int(m.group(1))} CH"
-    raise ValueError("a frequency like 251.000 MHz, or a channel like 12 CH")
+        raise ValueError(f"at most {RADIO_MAX} characters, like 251.000 MHz, CH 12, or 251.000 MHz CH 12")
+    hint = "a frequency like 251.000 MHz (30–400), a channel like CH 12 (1–126), or both"
+    mhz, channel = None, None
+    rest = re.sub(r'(\d),(\d)', r'\1.\2', raw)          # 251,5 is a decimal comma
+    m = re.search(r'(?i)\b(?:ch(?:an(?:nel)?)?\s*(\d{1,3})|(\d{1,3})\s*ch)\b', rest)
+    if m:
+        channel = int(m.group(1) or m.group(2))
+        rest = (rest[:m.start()] + ' ' + rest[m.end():])
+    rest = re.sub(r'[\s/·,|-]+', ' ', rest).strip()
+    if rest:
+        f = re.fullmatch(r'(?i)(\d{1,3})(?:\.(\d{1,3}))?\s*(mhz)?', rest)
+        if not f:
+            raise ValueError(hint)
+        whole, frac, unit = int(f.group(1)), f.group(2), f.group(3)
+        if frac is None and not unit and channel is None and whole <= RADIO_CHANNELS[1]:
+            channel = whole                       # a bare number up to 126: a channel
+        else:
+            value = whole + int((frac or '0').ljust(3, '0')) / 1000
+            if not RADIO_MHZ[0] <= value <= RADIO_MHZ[1]:
+                raise ValueError(f"a frequency between {RADIO_MHZ[0]:.3f} and {RADIO_MHZ[1]:.3f} MHz")
+            mhz = f"{whole}.{(frac or '').ljust(3, '0')} MHz"
+    if channel is not None and not RADIO_CHANNELS[0] <= channel <= RADIO_CHANNELS[1]:
+        raise ValueError(f"a channel between {RADIO_CHANNELS[0]} and {RADIO_CHANNELS[1]}")
+    return ' · '.join(x for x in (mhz, f"CH {channel}" if channel is not None else None) if x)
 
 
 def joinable_aircraft(flight: Flight, mine: Iterable[str], t: Tasking,

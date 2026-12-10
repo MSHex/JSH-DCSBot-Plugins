@@ -635,8 +635,10 @@ class Tasking(Plugin):
             return
         others = [c for c in flight.slots[seat.seat] if c.discord_id != interaction.user.id]
         if closed and others:
-            await interaction.followup.send(f"{', '.join(c.name for c in others)} already crew(s) your "
-                                            f"{flight.type_of(seat)}; they'd have to leave first.", ephemeral=True)
+            names = ', '.join(c.name for c in others)
+            await interaction.followup.send(f"{names} {'is' if len(others) == 1 else 'are'} already in your "
+                                            f"{flight.type_of(seat)}'s crew; they'd have to leave it first.",
+                                            ephemeral=True)
             return
         async with self.apool.connection() as conn:
             await conn.execute("UPDATE jsh_tasking_flight_seats SET closed = %(c)s "
@@ -1507,7 +1509,7 @@ class RadioModal(discord.ui.Modal, title='Intraflight radio'):
         super().__init__()
         self.plugin, self.event, self.flight_id = plugin, event, flight.id
         self.radio = discord.ui.TextInput(label=f'{flight.callsign} {flight.number} radio (empty clears)',
-                                          placeholder='251.000 MHz  or  12 CH', required=False,
+                                          placeholder='251.000 MHz, CH 12, or 251.000 MHz CH 12', required=False,
                                           max_length=model.RADIO_MAX, default=flight.radio or None)
         self.add_item(self.radio)
 

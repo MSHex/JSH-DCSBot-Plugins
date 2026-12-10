@@ -630,7 +630,7 @@ async def main():
     view, _ = await settings(1, 'Curse')
     shut = Interaction(1, 'Curse')
     await click(view, 'Close to crew', shut)
-    check('Fred already' in said(shut), f"closing with a CPG aboard is refused ({said(shut)})")
+    check('Fred is already in your AH-64D' in said(shut), f"closing with a CPG aboard is refused ({said(shut)})")
     await click(post(channel, 'friday').view, 'withdraw', Interaction(7, 'Wraith'))
     await sign_up(p, channel, 'friday', fw=[], rw=['AH-64D CPG'], taskings={'AH-64D CPG': ['CAS']}, uid=7, name='Wraith')
     view, _ = await settings(6, 'Goku')

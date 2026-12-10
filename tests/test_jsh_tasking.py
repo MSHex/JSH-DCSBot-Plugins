@@ -361,17 +361,19 @@ class TestMulticrew:
 
 class TestRadio:
     def test_formats(self):
-        assert model.parse_radio('251') == '251.000 MHz'
-        assert model.parse_radio('251,5') == '251.500 MHz'
+        assert model.parse_radio('251') == '251.000 MHz'                 # above 126: a frequency
         assert model.parse_radio('38.5mhz') == '38.500 MHz'
+        assert model.parse_radio('251,5') == '251.500 MHz'                # a decimal comma
         assert model.parse_radio('251.000 MHz') == '251.000 MHz'
-        assert model.parse_radio('12 CH') == '12 CH' and model.parse_radio('ch 7') == '7 CH'
-        assert model.parse_radio('12') == '12 CH'                        # two digits: a channel
-        assert model.parse_radio('  ') == ''                             # clears it
-
-    def test_refused(self):
-        import pytest
-        for bad in ('251.0000', '500 MHz', '0 CH', '100 CH', 'Texaco', '251.000 MHz!'):
+        assert model.parse_radio('121.5') == '121.500 MHz'                # a decimal: a frequency
+        assert model.parse_radio('CH 12') == 'CH 12' and model.parse_radio('12 ch') == 'CH 12'
+        assert model.parse_radio('121') == 'CH 121'                       # 1-126 bare: a channel
+        assert model.parse_radio('CH 126') == 'CH 126'
+        assert model.parse_radio('251.000 MHz CH 12') == '251.000 MHz · CH 12'   # both
+        assert model.parse_radio('251 / ch 7') == '251.000 MHz · CH 7'
+        assert model.parse_radio('  ') == ''                               # clears it
+        assert len('251.000 MHz CH 126') <= model.RADIO_MAX
+        for bad in ('251.0000', '500 MHz', 'CH 0', 'CH 127', '127 ch', 'Texaco', '251.000 MHz!', 'x' * 21):
             with pytest.raises(ValueError):
                 model.parse_radio(bad)
 

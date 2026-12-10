@@ -161,10 +161,12 @@ Weasel 1 · SEAD/DEAD · mixed        Viper 2 · CAP · F-16C only
   to lead. A back-seater leaving takes nobody.
 - **Flight settings** (button), for a flight you're in:
   - **Set radio** (the flight lead, or an admin): the flight's intraflight
-    radio, shown at the top of its column (`Radio: 251.500 MHz`). Either a
-    frequency, 30–400 MHz with up to three decimals, or a channel, 1–99, at
-    most 11 characters. It's tidied as written: `251,5` → `251.500 MHz`,
-    `ch 7` or `7` → `7 CH`. Empty clears it.
+    radio, shown at the top of its column (`Radio: 251.500 MHz · CH 12`). A
+    frequency, 30–400 MHz with up to three decimals, a channel, 1–126, or
+    both, at most 20 characters. It's tidied as written: `251,5` →
+    `251.500 MHz`; `ch 7` or `7` → `CH 7`; `251 CH 12` → `251.000 MHz · CH 12`.
+    A bare whole number up to 126 is a channel, above that a frequency; a
+    decimal point or "MHz" always means a frequency. Empty clears it.
   - **Close to crew / Open to crew** (the pilot of a multicrew aircraft):
     fly without a human back-seater. A closed aircraft shows `*crew closed*`
     instead of `*CPG open*`, and a CPG joining takes another seat. It can't

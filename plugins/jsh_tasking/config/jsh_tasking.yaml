@@ -37,10 +37,41 @@ DEFAULT:
 
   # What /tasking choose offers. Pick per week; the choice carries over.
   missions: [Black Horse 02, Egypt Went Rogue]
-  fixed_wing: [A-10C II, AJS-37, AV-8B, F-4E Pilot, F-4E RIO, F-5E, F-14 Pilot, F-14 RIO,
+  fixed_wing: [A-10C II, AJS-37, AV-8B, C-130J-30, F-4E Pilot, F-4E RIO, F-5E, F-14 Pilot, F-14 RIO,
                F-15C, F-15E, F-16C, F/A-18C, JF-17, M-2000C, MiG-29, Mirage F1]   # max 25
-  rotary_wing: [AH-64D CPG, AH-64D Pilot, CH-47F, Ka-50, Mi-24P, OH-58D, UH-1H]    # max 25
-  taskings: [SEAD, DEAD, CAP, Strike, CAS, Escort, Recon, LOGI, CSAR, AAR]
+  rotary_wing: [AH-64D CPG, AH-64D Pilot, CH-47F, Ka-50, Mi-8MT, Mi-24P, OH-58D, UH-1H]    # max 25
+  taskings: [SEAD, DEAD, CAP, Strike, CAS, Escort, Recon, Logistics, CSAR]
+
+  # What each aircraft can fly: its tasking menu offers only these. Names
+  # match fixed_wing / rotary_wing exactly; an aircraft left out can fly any.
+  capabilities:
+    # fixed wing
+    A-10C II:   [DEAD, Strike, CAS, Recon, CSAR]     # CSAR: Sandy cover
+    AJS-37:     [DEAD, Strike, CAS]
+    AV-8B:      [DEAD, Strike, CAS, Recon]
+    C-130J-30:  [Logistics]
+    F-4E Pilot: [SEAD, DEAD, CAP, Strike, CAS, Escort]
+    F-4E RIO:   [SEAD, DEAD, CAP, Strike, CAS, Escort]
+    F-5E:       [CAP, Strike, CAS, Escort]
+    F-14 Pilot: [CAP, Strike, CAS, Escort, Recon]     # Recon: TARPS
+    F-14 RIO:   [CAP, Strike, CAS, Escort, Recon]
+    F-15C:      [CAP, Escort]
+    F-15E:      [DEAD, CAP, Strike, CAS, Escort, Recon]
+    F-16C:      [SEAD, DEAD, CAP, Strike, CAS, Escort, Recon]
+    F/A-18C:    [SEAD, DEAD, CAP, Strike, CAS, Escort, Recon]
+    JF-17:      [SEAD, DEAD, CAP, Strike, CAS, Escort, Recon]
+    M-2000C:    [CAP, Strike, CAS, Escort]
+    MiG-29:     [CAP, Strike, Escort]
+    Mirage F1:  [CAP, Strike, CAS, Escort]
+    # rotary wing
+    AH-64D CPG:   [DEAD, CAS, Escort, Recon]
+    AH-64D Pilot: [DEAD, CAS, Escort, Recon]
+    CH-47F:       [Logistics, CSAR]
+    Ka-50:        [DEAD, CAS, Escort, Recon]
+    Mi-8MT:       [CAS, Logistics, CSAR]
+    Mi-24P:       [DEAD, CAS, Escort, Recon, Logistics, CSAR]
+    OH-58D:       [DEAD, CAS, Recon]
+    UH-1H:        [CAS, Logistics, CSAR]
 
   # One post per event, each with its own briefing, aircraft, taskings and
   # sign-ups. `key` is permanent (sign-ups are stored under it). With

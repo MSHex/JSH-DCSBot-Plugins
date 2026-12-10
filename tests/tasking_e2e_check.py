@@ -308,6 +308,7 @@ CFG = {
     'fixed_wing': ['F-16C', 'F/A-18C', 'A-10C II', 'AV-8B', 'F-15E'],
     'rotary_wing': ['Ka-50', 'AH-64D Pilot', 'UH-1H'],
     'taskings': ['CAP', 'CAS', 'DEAD', 'Strike'],
+    'capabilities': {'UH-1H': ['CAS'], 'AH-64D Pilot': ['CAS', 'DEAD']},
     'events': [{'key': 'friday', 'title': 'Friday Op', 'discord_event': 900},
                {'key': 'sunday', 'title': 'Sunday Op'}],
 }
@@ -498,6 +499,23 @@ async def main():
           f"missing Discord event: /tasking details time shown, one warning ({fri.embed.field('Time')})")
     await p.refresh('friday')
     check(len([m for lvl, m in p.log.lines if lvl == 'warning' and '900' in m]) == 1, "warned once only")
+
+    print('\n10. capabilities: each aircraft offers only what it can fly')
+    it = Interaction(5, 'Huey')
+    await click(post(channel, 'friday').view, 'signup', it)
+    picker = it.last_view()
+    await choose(picker, 'Rotary wing', ['UH-1H', 'AH-64D Pilot'], Interaction(5, 'Huey'))
+    await choose(picker, 'Fixed wing', ['F-16C'], Interaction(5, 'Huey'))
+    submit = Interaction(5, 'Huey')
+    await click(picker, 'Submit', submit)
+    step2 = submit.edited[-1][1]
+    offered = {c.placeholder: [o.label for o in c.options] for c in step2.children if c.placeholder}
+    check(offered == {'F-16C: taskings': ['CAP', 'CAS', 'DEAD', 'Strike'], 'AH-64D Pilot: taskings': ['CAS', 'DEAD'],
+                      'UH-1H: taskings': ['CAS']}, f"menus filtered per aircraft ({offered})")
+    forged = Interaction(5, 'Huey')
+    await p.signup(forged, 'friday', 'aircraft', {'UH-1H': ['CAP']})
+    check('UH-1H: CAP' in forged.last_text() and post(channel, 'friday').embed.field('UH-1H (1)') is None,
+          f"a tasking the aircraft cannot fly is refused ({forged.last_text()})")
 
     print('\n8. upgrade from 1.1: the old tasking becomes the first event')
     # The 1.1 schema: tables.sql as it was just before the commit that dropped `id = 1`.

@@ -119,6 +119,16 @@ class TestEmbed:
         assert model.unknown_aircraft_taskings({'Ka-50': ['CAS']}, t) == []
         assert model.unknown_aircraft_taskings({'Mi-8': ['CAS'], 'F-16C': ['AAR']}, t) == ['Mi-8', 'AAR']
 
+    def test_capabilities_filter_each_aircraft(self):
+        t = model.Tasking(fixed_wing=['F-15C', 'F-16C'], rotary_wing=['Mi-24P'],
+                          taskings=['SEAD', 'CAP', 'CAS', 'Logistics'])
+        caps = {'Mi-24P': ['CAS', 'Logistics', 'CSAR'], 'F-15C': ['cap']}
+        assert model.taskings_for('Mi-24P', t, caps) == ['CAS', 'Logistics']   # event order, CSAR not offered
+        assert model.taskings_for('F-15C', t, caps) == ['CAP']                 # case-insensitive
+        assert model.taskings_for('F-16C', t, caps) == t.taskings             # unlisted: everything
+        assert model.unknown_aircraft_taskings({'Mi-24P': ['CAP', 'CAS']}, t, caps) == ['Mi-24P: CAP']
+        assert model.unknown_aircraft_taskings({'Mi-24P': ['CAP']}, t) == []   # no table, no limit
+
     def test_custom_markers(self):
         t, pilots = board()
         f = as_dict(model.fields(t, pilots, {}, {'unsure': '⏳', 'multiple': '➕'}, []))

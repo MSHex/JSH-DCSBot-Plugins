@@ -91,6 +91,22 @@ mapping:
         range: {min: 1}
         desc: Weeks of sign-up history kept.
         example: "8"
+      capabilities:
+        type: map
+        nullable: false
+        desc: Which taskings each aircraft can fly; its tasking menu offers only those. Aircraft not listed can fly every tasking.
+        example: "{Mi-24P: [CAS, DEAD, Escort, Recon, Logistics, CSAR], F-15C: [CAP, Escort]}"
+        mapping:
+          regex;(.+):
+            type: seq
+            nullable: false
+            desc: The taskings this aircraft (as named in fixed_wing / rotary_wing) can fly.
+            example: "[CAP, Escort]"
+            sequence:
+              - type: str
+                nullable: false
+                desc: A tasking from `taskings`.
+                example: CAP
       markers:
         type: map
         nullable: false

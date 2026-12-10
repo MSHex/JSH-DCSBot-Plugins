@@ -92,6 +92,10 @@ class Tasking(Plugin):
         links += [(str(i['label']), str(i['url'])) for i in (cfg.get('intel_links') or [])]
         return links[:5]
 
+    def capabilities(self) -> dict[str, list[str]]:
+        """Aircraft -> the taskings it can fly. Aircraft not listed fly any."""
+        return {str(k): list(v or []) for k, v in (self.cfg().get('capabilities') or {}).items()}
+
     def options(self, what: str) -> list[str]:
         """What /tasking choose offers for `what`, from the yaml."""
         cfg = self.cfg()
@@ -287,9 +291,10 @@ class Tasking(Plugin):
             await interaction.followup.send("No tasking is posted yet.", ephemeral=True)
             return
         if action == 'aircraft':
-            bad = model.unknown_aircraft_taskings(value, model.Tasking.from_dict(state['body']))
+            bad = model.unknown_aircraft_taskings(value, model.Tasking.from_dict(state['body']),
+                                                  self.capabilities())
             if bad:
-                await interaction.followup.send(f"No longer offered: {', '.join(bad)}. Open the menu again.",
+                await interaction.followup.send(f"Not offered for this event or aircraft: {', '.join(bad)}. Open the menu again.",
                                                 ephemeral=True)
                 return
         name = interaction.user.display_name
@@ -833,7 +838,8 @@ class AircraftView(discord.ui.View):
             await interaction.response.send_message(
                 f"Pick at most {model.MAX_AIRCRAFT} aircraft (you picked {len(chosen)}).", ephemeral=True)
             return
-        if not chosen or not self.t.taskings:
+        caps = self.plugin.capabilities()
+        if not any(model.taskings_for(m, self.t, caps) for m in chosen):
             await interaction.response.edit_message(content="Saved.", view=None)
             await self.plugin.signup(interaction, self.event, 'aircraft', {m: [] for m in chosen})
             return
@@ -850,9 +856,14 @@ class AircraftTaskingView(discord.ui.View):
                  current: dict[str, list[str]]):
         super().__init__(timeout=600)
         self.plugin, self.event = plugin, event
-        self.picked = {a: [x for x in current.get(a, []) if x in t.taskings] for a in aircraft}
+        caps = plugin.capabilities()
+        able = {a: model.taskings_for(a, t, caps) for a in aircraft}
+        # Only what each aircraft can fly is offered (no CAP for a Mi-24).
+        self.picked = {a: [x for x in current.get(a, []) if x in able[a]] for a in aircraft}
         for row, aircraft_name in enumerate(aircraft[:model.MAX_AIRCRAFT]):
-            select = _select(f'{aircraft_name}: taskings', t.taskings, self.picked[aircraft_name], row)
+            if not able[aircraft_name]:
+                continue                     # nothing it can fly this event: signed up without a tasking
+            select = _select(f'{aircraft_name}: taskings', able[aircraft_name], self.picked[aircraft_name], row)
 
             async def changed(interaction: discord.Interaction, a=aircraft_name, s=select):
                 self.picked[a] = list(s.values)

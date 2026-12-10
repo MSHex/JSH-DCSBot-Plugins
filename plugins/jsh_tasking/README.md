@@ -51,6 +51,16 @@ is shown instead (one warning in the log).
   saved until **Submit**. Next comes one tasking menu per aircraft, so a Hornet
   can fly DEAD/Strike while your Ka-50 flies CAS, and **Submit** again. The post
   shows each aircraft's taskings in its own column: `Curse [DEAD★/Strike]`.
+- **Capabilities** — with `capabilities:` in the yaml, each aircraft's tasking
+  menu offers only what that airframe can fly (no CAP for a Mi-24P). An
+  aircraft left out of the table can fly anything; an aircraft that can fly
+  none of the event's taskings is signed up without one.
+
+  ```yaml
+  capabilities:
+    Mi-24P: [DEAD, CAS, Escort, Recon, Logistics, CSAR]
+    F-15C:  [CAP, Escort]
+  ```
 - **Winglead** — your taskings across all your aircraft; tick the ones you
   lead, then **Submit**. One winglead per tasking per event. Dropping a tasking
   from your aircraft gives up its winglead.

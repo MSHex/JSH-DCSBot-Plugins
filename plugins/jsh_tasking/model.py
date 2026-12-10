@@ -219,10 +219,24 @@ def fields(t: Tasking, pilots: Iterable[Pilot], leads: dict[str, int], markers: 
     return out
 
 
-def unknown_aircraft_taskings(picked: dict[str, list[str]], t: Tasking) -> list[str]:
-    """Aircraft or taskings in a sign-up that the event no longer offers."""
+def taskings_for(aircraft: str, t: Tasking, capabilities: Optional[dict] = None) -> list[str]:
+    """The event's taskings this aircraft can fly, in the event's order. An
+    aircraft missing from `capabilities` can fly every one."""
+    able = (capabilities or {}).get(aircraft)
+    if able is None:
+        return list(t.taskings)
+    able = {str(x).casefold() for x in able}
+    return [x for x in t.taskings if x.casefold() in able]
+
+
+def unknown_aircraft_taskings(picked: dict[str, list[str]], t: Tasking,
+                              capabilities: Optional[dict] = None) -> list[str]:
+    """Aircraft or taskings in a sign-up that the event no longer offers, or
+    that the aircraft cannot fly ('Mi-24P: CAP')."""
     bad = [a for a in picked if a not in t.aircraft]
-    bad += [x for tasks in picked.values() for x in tasks if x not in t.taskings]
+    for aircraft, tasks in picked.items():
+        able = taskings_for(aircraft, t, capabilities)
+        bad += [x if x not in t.taskings else f"{aircraft}: {x}" for x in tasks if x not in able]
     return bad
 
 

@@ -102,14 +102,14 @@ class TestEmbed:
     def test_no_mods_or_host(self):
         t, pilots = board(map='Syria')
         f = as_dict(model.fields(t, pilots, [], {}, []))
-        assert 'Required Mods' not in f and 'Host' not in f and f['Map'] == 'Syria'
+        assert 'Required Mods' not in f and 'Host' not in f and f['Map'].removesuffix('\n\u200b') == 'Syria'
         legacy = model.Tasking.from_dict({'mods': 'x', 'host': 'y', 'map': ''})
         assert 'Map' not in as_dict(model.fields(legacy, [], [], {}, []))
 
     def test_time_links_the_discord_event(self):
         t, pilots = board(time=1765998000, event_url='https://discord.com/events/1/2')
         f = as_dict(model.fields(t, pilots, [], {}, []))
-        assert f['Time'] == '<t:1765998000:F> (<t:1765998000:R>) — [Event](https://discord.com/events/1/2)'
+        assert f['Time'].removesuffix('\n\u200b') == '<t:1765998000:F> (<t:1765998000:R>) — [Event](https://discord.com/events/1/2)'
 
     def test_legacy_modules_become_fixed_wing(self):
         t = model.Tasking.from_dict({'modules': ['A-4C', 'F-5']})
@@ -176,7 +176,7 @@ class TestEmbed:
     def test_missions_and_intel(self):
         t, pilots = board(missions=['Black Horse 02', 'Egypt Went Rogue'])
         f = as_dict(model.fields(t, pilots, [], {}, [('Intel', 'https://x')]))
-        assert f['Missions'] == 'Black Horse 02 • Egypt Went Rogue'
+        assert f['Missions'].removesuffix('\n\u200b') == 'Black Horse 02 • Egypt Went Rogue'
         assert f['Intel'] == '[Intel](https://x)'
 
     def test_never_more_than_25_fields(self):
@@ -292,8 +292,12 @@ class TestFlights:
         flights = [flight(1, [(1, 1, 'Red', 'F-16C'), (2, 2, 'Curse', 'F/A-18C')]),
                    flight(2, [(1, 3, 'Goku', 'Ka-50')], taskings=('CAS',), primary='CAS', callsign='Apache')]
         names = [n for n, _, _ in model.fields(EVENT, [], flights, {}, [])]
-        assert names[:4] == ['Packages (2 flights · 3 seats taken · 5 open)', 'Weasel 1 · SEAD/DEAD · mixed',
-                             'Apache 1 · CAS · mixed', '\u200b']
+        assert names[:4] == ['Packages', 'Weasel 1 · SEAD/DEAD · mixed', 'Apache 1 · CAS · mixed', '\u200b']
+        # A blank line between the details above and Packages.
+        spaced = as_dict(model.fields(model.Tasking(taskings=['CAP'], missions=['Egypt Went Rogue']), [], flights, {}, []))
+        assert spaced['Missions'] == 'Egypt Went Rogue\n\u200b'
+        # The count is the heading's text: no blank placeholder line under it.
+        assert model.fields(EVENT, [], flights, {}, [])[0][1] == '2 flights · 3 seats taken · 5 open'
 
     def test_many_flights_fold_into_lines_within_25_fields(self):
         t = model.Tasking(fixed_wing=[f'M{i}' for i in range(10)], taskings=['CAP'], time=1)

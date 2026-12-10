@@ -400,9 +400,12 @@ def packages(t: Tasking, flights: list[Flight], capabilities: Optional[dict], ma
     """The Packages section: a heading, then `as_fields` flights as their own
     columns and any others one line each."""
     taken = sum(len(f.seats) for f in flights)
-    head = (f"Packages ({len(flights)} flight{'s' if len(flights) != 1 else ''} · {taken} seat{'s' if taken != 1 else ''} taken · "
-            f"{sum(f.open for f in flights)} open)") if flights else "Packages"
-    out = [(head, '\u200b' if flights else "No flights yet: **Create flight** to start one.", False)]
+    # The count is the field's text, not its name: a field must have text, and
+    # a blank placeholder there left an empty line under the heading.
+    count = (f"{len(flights)} flight{'s' if len(flights) != 1 else ''} · {taken} seat{'s' if taken != 1 else ''} "
+             f"taken · {sum(f.open for f in flights)} open") if flights else \
+        "No flights yet: **Create flight** to start one."
+    out = [('Packages', count, False)]
     for f in flights[:as_fields]:
         out.append((clip(f.title(), 256), flight_text(f, t, capabilities, markers), True))
     rest = flights[as_fields:]
@@ -441,6 +444,12 @@ def _fields(t: Tasking, pilots: Iterable[Pilot], flights: list[Flight], markers:
     if t.missions:
         out.append(('Missions', clip(' • '.join(t.missions), FIELD_VALUE_MAX), False))
     if t.taskings or flights:
+        if out:
+            # A blank line between the details above (Time, Map, Missions)
+            # and Packages. An empty line alone is trimmed by Discord; a
+            # zero-width space is not.
+            name, value, inline = out[-1]
+            out[-1] = (name, clip(value, FIELD_VALUE_MAX - 2) + '\n\u200b', inline)
         out += packages(t, flights, capabilities, markers, shown)
 
     # Fixed wing, then rotary wing, each group on its own rows. Unused

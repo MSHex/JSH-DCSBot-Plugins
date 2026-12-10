@@ -134,24 +134,56 @@ The aircraft columns underneath stay as they are.
 - **Admins** can rename a flight's callsign, move pilots, or pre-create flights
   ("we need 2× CAP, 1× SEAD this week") that pilots fill.
 
-**Callsigns per role.** A yaml table, with a default from DCS's own callsign
-list for the aircraft where it fits:
+**Callsigns.** Used on **SRS**, not set in the mission, so they need not
+match DCS's in-mission callsign lists. Both pools are yaml tables admins can
+edit; these are the defaults.
 
-| Role | Callsigns (default pool) | From |
-| --- | --- | --- |
-| CAP / Escort | Viper, Hornet, Saber, Panther, Wolf, Cowboy | DCS F-16 / F/A-18 names |
-| SEAD / DEAD | Weasel, Venom, Python, Rattler, Sting | DCS F-16 / F/A-18 names |
-| Strike | Dude, Sniper, Rage, Hammer, Iron, Raider | DCS F-15E names, Nellis |
-| CAS | Hawg, Boar, Tusk, Pig, Sandy | DCS A-10 names |
-| Recon | Snoop, Ferret, Pointer, Eyeball | Nellis / DCS JTAC names |
-| CSAR | Jolly, Pedro, Sandy, King, Dustoff | USAF rescue |
-| Logistics | Heavy, Cargo, Trash, Ascot | DCS transport names |
-| Attack helicopters | Apache, Gunslinger, Palehorse, Crow | DCS AH-64 names |
-| GCI / AWACS (support) | Overlord, Magic, Wizard, Focus, Darkstar | DCS AWACS names |
-| Tanker (if added) | Texaco, Arco, Shell | DCS tanker names |
+*Similar flights* use the aircraft's own name (DCS's per-aircraft list):
 
-Matching DCS's names means the callsign on the board can be the one set in
-the mission's flight, so a pilot hears the same name on the radio.
+| Aircraft | Callsigns |
+| --- | --- |
+| F-16C | Viper, Venom, Lobo, Cowboy, Python, Rattler, Panther, Wolf, Weasel, Ninja |
+| F/A-18C | Hornet, Squid, Ragin, Roman, Sting, Jury, Ram, Hawk, Devil, Check |
+| F-15E | Dude, Thud, Gunny, Trek, Sniper, Sled, Best, Jazz, Rage, Tahoe |
+| A-10C II | Hawg, Boar, Pig, Tusk |
+| AH-64D | Apache, Crow, Sioux, Gatling, Gunslinger, Hammerhead, Bootleg, Palehorse, Saber |
+| C-130J | Heavy, Trash, Cargo, Herky |
+| Others (F-14, F-15C, F-4E, JF-17, Mirage, Ka-50, Mi-24P, …) | The role pool below |
+
+*Dissimilar flights* (and Similar flights of aircraft not listed above) use
+the **role** pool of the flight's first tasking. These come from real
+exercise callsigns (Nellis/Red Flag, USAF rescue, the DCS defaults), screened
+to keep the radio clear:
+
+| Role | Callsigns |
+| --- | --- |
+| CAP | Eagle, Raptor, Cobra, Fang, Conan, Vegas, Cylon, Pulsar, Blade, Breaker, Snake, Lizard, Cheetah, Bengal, Falcon |
+| Escort | Saber, Knight, Shield, Pistol, Talon, Razor, Spear, Bobcat, Badger, Bullet, Ghost, Banshee |
+| SEAD | Weasel, Wookie, Stinger, Brat, Harley, Psycho, Tiger, Ringo, Sluggo, Tron |
+| DEAD | Reaper, Hammer, Maul, Anvil, Axe, Brutus, Killer, Evil, Digger, Crunch |
+| Strike | Iron, Raider, Brick, Dice, Rocket, Pecos, Gamble, Bat, Hoss, Sword, Congo, Magpie |
+| CAS | Hawg, Hog, Boar, Cannon, Death, Bronco, Duster, Cuda, Dozer, Archer |
+| Recon | Snoop, Hoover, Topcat, Sleepy, Pinyon, Nail, Ferret, Eyeball, Argus, Aspen |
+| Logistics | Herky, Reach, Ascot, Boxcar, Cargo, Heavy, Atlas, Kong, Wombat, Summit, Outlaw, Mover |
+| CSAR | Jolly, Pedro, Sandy, King, Dustoff, Fever, Hover, Tarzan, Angel, Crown, Dusty |
+| Attack helicopters | Apache, Gunslinger, Palehorse, Mongoose, Crazyhorse, Blackhawk, Commando, Airwolf |
+| GCI / AWACS (support) | Overlord, Magic, Wizard, Focus, Darkstar, Chalice, Disco, Bandsaw, Sentry, Goliath, Showtime |
+| Tanker (if added) | Texaco, Arco, Shell, Exxon, Mobil, Esso, Extender |
+
+**Screened out** of every pool:
+
+- **Brevity words**, which would be mistaken for a call on SRS: Joker, Bingo,
+  Buster, Magnum, Rifle, Pickle, Winchester, Splash, Fox, Bogey, Bandit.
+- **JSH's own squadron names**: Dagger, Dragon, Rhino, Horus, Spooky.
+- **Crude ones** (some real callsigns are).
+
+Taken callsigns get the next number (`Weasel 1`, `Weasel 2`, …), so a pool of
+10 is plenty. If every name in a role pool is in use, fall back to the DCS
+defaults (Enfield, Springfield, Uzi, Colt, Dodge, Ford, Chevy, Pontiac).
+
+**Element convention for dissimilar four-ships.** Fill seats so each element
+flies one type where possible: 1-1/1-2 F/A-18C, 1-3/1-4 F-16C. Element leads
+then fly the same jet as their wingmen.
 
 **Data.** New table `jsh_tasking_flights (week, event, flight_id, taskings
 TEXT[], callsign, number, similar BOOLEAN, created_by)` with `UNIQUE (week, event, callsign,
@@ -184,7 +216,11 @@ Viper…Jedi; Hornet…Snake; Dude…Tahoe; AWACS Overlord…Darkstar; tankers
 Texaco/Arco/Shell; JTAC Axeman…Badger) and the NATO `name flight-position`
 format.
 [Nellis callsigns (Dreamland Resort)](https://www.dreamlandresort.com/info/callsigns.html) —
-real exercise callsigns by unit, for more variety.
+real exercise callsigns by unit, sorted by role in the pools above.
+[Military callsigns (Henney)](https://henney.com/chm/callsign.htm) — a large
+list, mostly routing codes; a few rescue, helicopter and airlift names.
+[Military callsigns (c-aviation)](https://c-aviation.net/military-callsigns/) —
+tanker and transport names (Exxon, Herky, Reach, Ascot).
 
 ## Ideas, not started
 

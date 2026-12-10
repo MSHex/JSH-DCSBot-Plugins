@@ -74,11 +74,11 @@ loose list per aircraft. The flight lead **replaces** the per-tasking winglead.
 
 ```
 Packages
-Stinger 1 · SEAD/DEAD
+Weasel 1 · SEAD/DEAD
   1-1 ★ Dagger 2-2 | Red       F-16C
   1-2   Hexe 1-1 | Curse       F/A-18C
   1-3   Dagger 2-4 | Grinds    F-16C
-Raptor 2 · CAP/Strike
+Viper 2 · CAP/Strike
   2-1 ★ Dragon 1-1 | Goku      F/A-18C
   2-2   Dagger 1-2 | Wraith    JF-17
   (2 open)
@@ -88,7 +88,7 @@ Jolly 1 · CSAR
 
 Each seat shows its pilot **and that pilot's aircraft**, because a flight is
 often mixed (F/A-18 + F-16). If the post runs short on space, a compact form
-is one line per flight: `Stinger 1 · SEAD/DEAD · F-16C ×2, F/A-18C · ★ Red`.
+is one line per flight: `Weasel 1 · SEAD/DEAD · F-16C ×2, F/A-18C · ★ Red`.
 
 The aircraft columns underneath stay as they are.
 
@@ -96,7 +96,7 @@ The aircraft columns underneath stay as they are.
 
 - One or more **taskings** (SEAD, or CAP/Strike for a multirole flight),
   chosen by the creator.
-- A **callsign + flight number** (`Stinger 1`); members are `Stinger 1-1` … `1-4`.
+- A **callsign + flight number** (`Weasel 1`); members are `Weasel 1-1` … `1-4`.
   The first digit is the flight, the second the position in it:
   - 1-1 flight lead
   - 1-2 wingman
@@ -105,9 +105,9 @@ The aircraft columns underneath stay as they are.
 - **1–4 seats.** The pilot in seat 1 is the flight lead (★). If the lead leaves,
   seat 2 moves up.
 - **Similar or dissimilar, chosen by the creator.** A **Similar** flight
-  takes only the lead's aircraft type (Raptor 1: four F-16Cs). A **Dissimilar**
+  takes only the lead's aircraft type (Viper 1: four F-16Cs). A **Dissimilar**
   flight takes mixed aircraft (F/A-18 + F-16, F-15C + F-15E). The post shows
-  which (`Raptor 1 · CAP · F-16C only`). If the lead leaves a Similar flight,
+  which (`Viper 1 · CAP · F-16C only`). If the lead leaves a Similar flight,
   the next seat's aircraft is the same type anyway. Each seat
   records **which of the pilot's signed-up aircraft** it is for; joining asks
   which, if the pilot signed up with more than one. That is also how one pilot
@@ -122,8 +122,8 @@ The aircraft columns underneath stay as they are.
 
 - **Create a flight** (anyone): pick the flight's tasking(s), which are only
   ones your aircraft can fly, then a callsign from the pool. The first tasking's
-  pool comes first; the next free number is added (`Stinger 1`, then
-  `Stinger 2`). Then **Similar** or **Dissimilar**, then Submit. You're seat 1,
+  pool comes first; the next free number is added (`Weasel 1`, then
+  `Weasel 2`). Then **Similar** or **Dissimilar**, then Submit. You're seat 1,
   the flight lead, with the aircraft you chose for it.
 - **Join a flight**: a menu of flights with open seats that your aircraft can
   fly (a Similar flight only appears to pilots signed up with its type); join the first free seat. You can be in several flights per event
@@ -134,47 +134,54 @@ The aircraft columns underneath stay as they are.
 - **Admins** can rename a flight's callsign, move pilots, or pre-create flights
   ("we need 2× CAP, 1× SEAD this week") that pilots fill.
 
-**Callsigns.** Used on **SRS**, not set in the mission. **No callsign DCS can
-give an AI flight is used**: not the default list (Enfield…Pontiac), not any
-aircraft's own list (Viper, Hornet, Hawg, Dude, Apache…), not AWACS, tanker
-or JTAC names (Hammer, Anvil, Pointer, Eyeball, Ferret…). A player is then
-never mistaken for an AI flight on the radio.
+**Callsigns.** Used on **SRS**, not set in the mission, so they need not
+match DCS's in-mission callsign lists. Both pools are yaml tables admins can
+edit; these are the defaults.
 
-Both Similar and Dissimilar flights take a name from the **role pool** of the
-flight's first tasking; a Similar flight is shown as such on the post
-(`Raptor 1 · CAP · F-16C only`). The pools are a yaml table admins can edit;
-these are the defaults, taken from real exercise and rescue callsigns
-(Nellis/Red Flag, USAF rescue, the references below):
+*Similar flights* use the aircraft's own name (DCS's per-aircraft list):
+
+| Aircraft | Callsigns |
+| --- | --- |
+| F-16C | Viper, Venom, Lobo, Cowboy, Python, Rattler, Panther, Wolf, Weasel, Ninja |
+| F/A-18C | Hornet, Squid, Ragin, Roman, Sting, Jury, Ram, Hawk, Devil, Check |
+| F-15E | Dude, Thud, Gunny, Trek, Sniper, Sled, Best, Jazz, Rage, Tahoe |
+| A-10C II | Hawg, Boar, Pig, Tusk |
+| AH-64D | Apache, Crow, Sioux, Gatling, Gunslinger, Hammerhead, Bootleg, Palehorse, Saber |
+| C-130J | Heavy, Trash, Cargo, Herky |
+| Others (F-14, F-15C, F-4E, JF-17, Mirage, Ka-50, Mi-24P, …) | The role pool below |
+
+*Dissimilar flights* (and Similar flights of aircraft not listed above) use
+the **role** pool of the flight's first tasking. These come from real
+exercise callsigns (Nellis/Red Flag, USAF rescue, the DCS defaults), screened
+to keep the radio clear:
 
 | Role | Callsigns |
 | --- | --- |
-| CAP | Eagle, Raptor, Cobra, Fang, Conan, Vegas, Cylon, Pulsar, Blade, Breaker, Lizard, Cheetah, Bengal, Falcon, Olds, Punisher |
-| Escort | Knight, Shield, Pistol, Talon, Razor, Spear, Bobcat, Bullet, Ghost, Banshee, Asgard, Akula, Beast |
-| SEAD | Wookie, Stinger, Brat, Harley, Psycho, Tiger, Ringo, Sluggo, Tron, Fazer |
-| DEAD | Reaper, Maul, Axe, Brutus, Killer, Evil, Digger, Crunch, Doom, Chaos |
+| CAP | Eagle, Raptor, Cobra, Fang, Conan, Vegas, Cylon, Pulsar, Blade, Breaker, Snake, Lizard, Cheetah, Bengal, Falcon |
+| Escort | Saber, Knight, Shield, Pistol, Talon, Razor, Spear, Bobcat, Badger, Bullet, Ghost, Banshee |
+| SEAD | Weasel, Wookie, Stinger, Brat, Harley, Psycho, Tiger, Ringo, Sluggo, Tron |
+| DEAD | Reaper, Hammer, Maul, Anvil, Axe, Brutus, Killer, Evil, Digger, Crunch |
 | Strike | Iron, Raider, Brick, Dice, Rocket, Pecos, Gamble, Bat, Hoss, Sword, Congo, Magpie |
-| CAS | Cannon, Death, Bronco, Duster, Cuda, Dozer, Archer, Warthog, Chappy, Ammo, Arctic |
-| Recon | Snoop, Hoover, Topcat, Sleepy, Pinyon, Nail, Argus, Aspen, Prep, Cobalt, Cosmo |
-| Logistics | Herky, Reach, Boxcar, Atlas, Kong, Wombat, Summit, Outlaw, Mover, Anzac, Castle, Camel, Brewer, Hydra |
-| CSAR | Jolly, Pedro, Sandy, King, Dustoff, Fever, Hover, Tarzan, Angel, Crown |
-| Attack helicopters | Mongoose, Crazyhorse, Blackhawk, Commando, Airwolf, Avenger, Blitz, Condor, Defender, Cactus |
-| GCI (support) | Chalice, Disco, Bandsaw, Sentry, Goliath, Showtime, Baron, Scout, Checkmate, Backstop |
+| CAS | Hawg, Hog, Boar, Cannon, Death, Bronco, Duster, Cuda, Dozer, Archer |
+| Recon | Snoop, Hoover, Topcat, Sleepy, Pinyon, Nail, Ferret, Eyeball, Argus, Aspen |
+| Logistics | Herky, Reach, Ascot, Boxcar, Cargo, Heavy, Atlas, Kong, Wombat, Summit, Outlaw, Mover |
+| CSAR | Jolly, Pedro, Sandy, King, Dustoff, Fever, Hover, Tarzan, Angel, Crown, Dusty |
+| Attack helicopters | Apache, Gunslinger, Palehorse, Mongoose, Crazyhorse, Blackhawk, Commando, Airwolf |
+| GCI / AWACS (support) | Focus, Darkstar, Chalice, Disco, Bandsaw, Sentry, Goliath, Showtime |
 
-**Screened out** of every pool, and refused if an admin adds one:
+**Screened out** of every pool:
 
-- **Every DCS callsign**, the full list from the Hoggit page below: AI flights
-  can carry any of them. The bot should carry this list and check the yaml
-  against it (a `/jsh doctor` line), since a DCS update can add new ones.
-- **Brevity words**, which would be mistaken for a call: Joker, Bingo,
+- **Brevity words**, which would be mistaken for a call on SRS: Joker, Bingo,
   Buster, Magnum, Rifle, Pickle, Winchester, Splash, Fox, Bogey, Bandit.
-- **Sound-alikes** of the above, e.g. Hog (Hawg).
 - **JSH's own squadron names**: Dagger, Dragon, Rhino, Horus, Spooky.
+- **Callsigns the in-game AI uses**, so a player is never mistaken for it on
+  the radio: AWACS Overlord, Magic, Wizard. Tankers are AI, not players, so
+  there is no tanker pool.
 - **Crude ones** (some real callsigns are).
 
-No tanker pool: tankers are AI, not players.
-
-Taken callsigns get the next number (`Stinger 1`, `Stinger 2`, …), so a pool
-never runs out; there is no fallback list.
+Taken callsigns get the next number (`Weasel 1`, `Weasel 2`, …), so a pool of
+10 is plenty. If every name in a role pool is in use, fall back to the DCS
+defaults (Enfield, Springfield, Uzi, Colt, Dodge, Ford, Chevy, Pontiac).
 
 **Element convention for dissimilar four-ships.** Fill seats so each element
 flies one type where possible: 1-1/1-2 F/A-18C, 1-3/1-4 F-16C. Element leads
@@ -201,9 +208,8 @@ cascading from `jsh_tasking_pilots`.
 
 - What a flight shows when its members' aircraft no longer fit its taskings
   (a pilot changed aircraft after joining). Suggest: they stay, marked ⚠️.
-- Callsigns for a tasking not in the pool table (an admin added a tasking):
-  refuse to create the flight until the tasking has a pool, rather than fall
-  back to DCS's default names, which AI flights use.
+- Callsigns for a tasking not in the pool table: fall back to DCS's default
+  set (Enfield, Springfield, Uzi, Colt, Dodge, Ford, Chevy, Pontiac).
 
 **References.**
 [DCS enum callsigns (Hoggit)](https://wiki.hoggitworld.com/view/DCS_enum_callsigns) —

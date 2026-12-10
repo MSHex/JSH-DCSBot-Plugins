@@ -129,6 +129,31 @@ class TestEmbed:
         assert model.unknown_aircraft_taskings({'Mi-24P': ['CAP', 'CAS']}, t, caps) == ['Mi-24P: CAP']
         assert model.unknown_aircraft_taskings({'Mi-24P': ['CAP']}, t) == []   # no table, no limit
 
+    def test_mission_briefing_in_discord_markdown(self):
+        m = {'name': 'Black Horse 02', 'subtitle': 'Fulda Gap, 1972',
+             'sections': [model.parse_section('SITUATION\nFor twenty years...\n\n- *Meiningen*'),
+                          model.parse_section('NOTES\nPersistent campaign.')]}
+        assert model.description(model.Tasking(), [m]) == (
+            '**Fulda Gap, 1972**\n\n**SITUATION**\nFor twenty years...\n\n- *Meiningen*\n\n'
+            '**NOTES**\nPersistent campaign.')
+        two = model.description(model.Tasking(), [m, {'name': 'Egypt', 'sections': []}])
+        assert two.startswith('__**Black Horse 02**__') and two.endswith('__**Egypt**__')
+
+    def test_section_boxes(self):
+        assert model.parse_section('  \n ') is None
+        assert model.parse_section('NOTES') == {'heading': 'NOTES', 'text': ''}
+        sec = {'heading': 'NOTES', 'text': 'a\nb'}
+        assert model.parse_section(model.section_box(sec)) == sec
+
+    def test_legacy_briefing_moves_to_a_mission(self):
+        assert model.legacy_briefing({'title': 'T'}) is None
+        assert model.legacy_briefing({'subtitle': 'S', 'situation': 'x', 'notes': 'y'}) == {
+            'subtitle': 'S', 'sections': [{'heading': 'SITUATION', 'text': 'x'}, {'heading': 'NOTES', 'text': 'y'}]}
+
+    def test_briefing_capped_at_discord_limit(self):
+        m = {'name': 'Long', 'sections': [{'heading': 'X', 'text': 'y' * 5000}]}
+        assert len(model.description(model.Tasking(), [m])) == model.DESCRIPTION_MAX
+
     def test_custom_markers(self):
         t, pilots = board()
         f = as_dict(model.fields(t, pilots, {}, {'unsure': '⏳', 'multiple': '➕'}, []))

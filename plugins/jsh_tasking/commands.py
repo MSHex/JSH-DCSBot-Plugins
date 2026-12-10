@@ -109,6 +109,8 @@ class Tasking(Plugin):
         await super().cog_load()
         if self.node.master and self.cfg().get('enabled', True):
             await self.adopt_legacy()
+            await self.seed_missions()
+            await self.adopt_briefings()
             for ev in self.events():
                 state = await self.state(ev['key'])
                 self.bot.add_view(await self.view(ev['key'], state), message_id=state.get('message_id'))
@@ -148,6 +150,66 @@ class Tasking(Plugin):
                     await conn.execute("UPDATE jsh_tasking_pilots SET event = %(e)s WHERE event = ''",
                                        {'e': first})
                     self.log.info(f"JSH Tasking: the existing tasking is now event '{first}'.")
+
+    # -------------------------------------------------------------- missions
+    async def seed_missions(self) -> None:
+        """Missions are kept in the database and managed from Discord; the yaml
+        `missions` list only seeds names that are not there yet."""
+        async with self.apool.connection() as conn:
+            for name in self.cfg().get('missions') or []:
+                await conn.execute("INSERT INTO jsh_tasking_missions (name) VALUES (%(n)s) "
+                                   "ON CONFLICT (name) DO NOTHING", {'n': str(name)[:100]})
+
+    async def adopt_briefings(self) -> None:
+        """Up to 1.5 the briefing (subtitle, situation, objectives, notes) was the
+        event's. Move it onto the event's first mission (or a mission named after
+        the post), unless that mission already has a briefing of its own."""
+        for ev in self.events():
+            state = await self.state(ev['key'])
+            body = state['body']
+            legacy = model.legacy_briefing(body)
+            if not legacy:
+                continue
+            name = (body.get('missions') or [None])[0] or str(body.get('title') or self.event_title(ev['key']))[:100]
+            async with self.apool.connection() as conn:
+                await conn.execute("""
+                    INSERT INTO jsh_tasking_missions (name, subtitle, sections) VALUES (%(n)s, %(s)s, %(x)s)
+                    ON CONFLICT (name) DO UPDATE SET subtitle = excluded.subtitle, sections = excluded.sections
+                    WHERE jsh_tasking_missions.sections = '[]'::jsonb AND jsh_tasking_missions.subtitle = ''""",
+                                   {'n': name, 's': legacy['subtitle'], 'x': Jsonb(legacy['sections'])})
+            missions = list(body.get('missions') or [])
+            await self.save_body(ev['key'], {'subtitle': '', 'situation': '', 'objectives': '', 'notes': '',
+                                             'missions': missions if name in missions else [name] + missions},
+                                 state.get('updated_by') or 0)
+            self.log.info(f"JSH Tasking: '{ev['key']}' briefing moved to mission '{name}'.")
+
+    async def mission_names(self) -> list[str]:
+        async with self.apool.connection() as conn:
+            cur = await conn.execute("SELECT name FROM jsh_tasking_missions ORDER BY lower(name)")
+            return [r[0] for r in await cur.fetchall()]
+
+    async def mission(self, name: str) -> Optional[dict]:
+        async with self.apool.connection() as conn:
+            cur = await conn.cursor(row_factory=dict_row).execute(
+                "SELECT * FROM jsh_tasking_missions WHERE lower(name) = lower(%(n)s)", {'n': name.strip()})
+            return await cur.fetchone()
+
+    async def missions_of(self, names: list[str]) -> list[dict]:
+        """The chosen missions, in the event's order; deleted ones are skipped."""
+        if not names:
+            return []
+        async with self.apool.connection() as conn:
+            cur = await conn.cursor(row_factory=dict_row).execute(
+                "SELECT * FROM jsh_tasking_missions WHERE name = ANY(%(n)s)", {'n': list(names)})
+            rows = {r['name']: r for r in await cur.fetchall()}
+        return [rows[n] for n in names if n in rows]
+
+    async def events_using(self, name: str) -> list[str]:
+        keys = []
+        for ev in self.events():
+            if name in ((await self.state(ev['key']))['body'].get('missions') or []):
+                keys.append(ev['key'])
+        return keys
 
     async def state(self, event: str) -> dict:
         async with self.apool.connection() as conn:
@@ -234,7 +296,9 @@ class Tasking(Plugin):
             t.time, t.event_url = start, url
         self._shown_time[event] = t.time
         pilots, leads = await self.pilots(state['week'], event)
-        desc = model.description(t)
+        missions = await self.missions_of(t.missions)
+        t.missions = [m['name'] for m in missions]
+        desc = model.description(t, missions)
         flds = model.fields(t, pilots, leads, self.markers(state), self.intel())
         over = model.embed_size(t.title, desc, flds) - model.TOTAL_MAX + 50
         if over > 0:                                 # the briefing gives way, never the sign-ups
@@ -541,18 +605,6 @@ class Tasking(Plugin):
                        ephemeral=True)
         return key
 
-    @tasking.command(name='edit', description='Edit an event\'s briefing text (carried over each week)')
-    @app_commands.guild_only()
-    @app_commands.describe(event='Which post; default the first')
-    async def edit(self, interaction: discord.Interaction, event: Optional[str] = None):
-        if await self.deny(interaction):
-            return
-        key = await self.pick_event(interaction, event)
-        if key is None:
-            return
-        t = model.Tasking.from_dict((await self.state(key))['body'])
-        await interaction.response.send_modal(BriefingModal(self, key, t))
-
     @tasking.command(name='details', description='Set an event\'s time, map, banner or title')
     @app_commands.guild_only()
     @app_commands.describe(event='Which post; default the first',
@@ -590,9 +642,10 @@ class Tasking(Plugin):
         key = await self.pick_event(interaction, event)
         if key is None:
             return
-        options = self.options(what)
+        options = (await self.mission_names())[:25] if what == 'missions' else self.options(what)
         if not options:
-            await interaction.followup.send(f"No `{what}` listed in jsh_tasking.yaml.", ephemeral=True)
+            await interaction.followup.send("No missions yet: add one with `/tasking-mission add`." if what == 'missions'
+                                            else f"No `{what}` listed in jsh_tasking.yaml.", ephemeral=True)
             return
         current = model.Tasking.from_dict((await self.state(key))['body'])
         await interaction.followup.send(f"{self.event_title(key)} — choose {what.replace('_', ' ')}, then **Submit**:",
@@ -689,10 +742,124 @@ class Tasking(Plugin):
         await (self.ping(model.role_ids(roles) if roles else None) if which == 'ping' else self.remind())
         await interaction.followup.send("Sent.", ephemeral=True)
 
-    edit.autocomplete('event')(event_names)
     details.autocomplete('event')(event_names)
     choose.autocomplete('event')(event_names)
     post_cmd.autocomplete('event')(event_names)
+
+    # ---- missions: each carries its briefing; events pick missions
+    mission_group = Group(name="tasking-mission", description="Missions and their briefings")
+
+    async def mission_choices(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        return [app_commands.Choice(name=n[:100], value=n[:100]) for n in await self.mission_names()
+                if current.casefold() in n.casefold()][:25]
+
+    async def redraw_using(self, name: str) -> list[str]:
+        keys = await self.events_using(name)
+        for key in keys:
+            await self.refresh(key)
+        return keys
+
+    @mission_group.command(name='add', description='Add a mission (then /tasking-mission edit its briefing)')
+    @app_commands.guild_only()
+    @app_commands.describe(name='Mission name, e.g. Black Horse 02')
+    async def mission_add(self, interaction: discord.Interaction, name: str):
+        if await self.deny(interaction):
+            return
+        name = name.strip()[:100]
+        if not name:
+            await interaction.response.send_message("Give the mission a name.", ephemeral=True)
+            return
+        async with self.apool.connection() as conn:
+            cur = await conn.execute("INSERT INTO jsh_tasking_missions (name, updated_by) VALUES (%(n)s, %(u)s) "
+                                     "ON CONFLICT (name) DO NOTHING RETURNING name",
+                                     {'n': name, 'u': interaction.user.id})
+            added = await cur.fetchone()
+        if not added:
+            await interaction.response.send_message(f"**{name}** already exists.", ephemeral=True)
+            return
+        # Straight into its briefing; cancelling leaves an empty mission.
+        await interaction.response.send_modal(MissionModal(self, {'name': name, 'subtitle': '', 'sections': []}))
+
+    @mission_group.command(name='edit', description='Edit a mission\'s briefing (subtitle and up to 4 sections)')
+    @app_commands.guild_only()
+    async def mission_edit(self, interaction: discord.Interaction, mission: str):
+        if await self.deny(interaction):
+            return
+        row = await self.mission(mission)
+        if not row:
+            await interaction.response.send_message(f"No mission **{mission}**.", ephemeral=True)
+            return
+        await interaction.response.send_modal(MissionModal(self, row))
+
+    @mission_group.command(name='remove', description='Delete a mission and take it off every post')
+    @app_commands.guild_only()
+    async def mission_remove(self, interaction: discord.Interaction, mission: str):
+        await interaction.response.defer(ephemeral=True)
+        if await self.deny(interaction):
+            return
+        row = await self.mission(mission)
+        if not row:
+            await interaction.followup.send(f"No mission **{mission}**.", ephemeral=True)
+            return
+        keys = await self.events_using(row['name'])
+        async with self.apool.connection() as conn:
+            await conn.execute("DELETE FROM jsh_tasking_missions WHERE name = %(n)s", {'n': row['name']})
+        for key in keys:
+            body = (await self.state(key))['body']
+            await self.save_body(key, {'missions': [m for m in body.get('missions') or [] if m != row['name']]},
+                                 interaction.user.id)
+            await self.refresh(key)
+        await interaction.followup.send(f"Deleted **{row['name']}**"
+                                        + (f" and took it off {', '.join(self.event_title(k) for k in keys)}." if keys
+                                           else "."), ephemeral=True)
+
+    @mission_group.command(name='list', description='List missions and the posts using them')
+    @app_commands.guild_only()
+    async def mission_list(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        lines = []
+        for name in await self.mission_names():
+            used = [self.event_title(k) for k in await self.events_using(name)]
+            lines.append(f"• **{name}**" + (f" — on {', '.join(used)}" if used else ''))
+        await interaction.followup.send('\n'.join(lines)[:2000] or "No missions yet.", ephemeral=True)
+
+    @mission_group.command(name='show', description='Preview a mission\'s briefing, privately')
+    @app_commands.guild_only()
+    async def mission_show(self, interaction: discord.Interaction, mission: str):
+        await interaction.response.defer(ephemeral=True)
+        row = await self.mission(mission)
+        if not row:
+            await interaction.followup.send(f"No mission **{mission}**.", ephemeral=True)
+            return
+        text = model.mission_briefing(row)
+        await interaction.followup.send(
+            embed=discord.Embed(title=row['name'], description=model.clip(text, model.DESCRIPTION_MAX) or '*(empty)*'),
+            content=self.length_note(text), ephemeral=True)
+
+    @staticmethod
+    def length_note(text: str) -> str:
+        n = len(text)
+        note = f"Briefing: {n:,} / {model.DESCRIPTION_MAX:,} characters."
+        if n > model.DESCRIPTION_MAX:
+            note += f" **{n - model.DESCRIPTION_MAX:,} over: the end is cut off in the post.**"
+        return note
+
+    async def save_mission(self, interaction: discord.Interaction, name: str, subtitle: str,
+                           sections: list[dict]) -> None:
+        async with self.apool.connection() as conn:
+            await conn.execute("UPDATE jsh_tasking_missions SET subtitle=%(s)s, sections=%(x)s, updated_by=%(u)s, "
+                               "updated_at = now() AT TIME ZONE 'utc' WHERE name=%(n)s",
+                               {'s': subtitle, 'x': Jsonb(sections), 'u': interaction.user.id, 'n': name})
+        keys = await self.redraw_using(name)
+        text = model.mission_briefing({'name': name, 'subtitle': subtitle, 'sections': sections})
+        await interaction.followup.send(
+            f"**{name}** saved. {self.length_note(text)} "
+            + (f"Updated: {', '.join(self.event_title(k) for k in keys)}." if keys
+               else "Not on any post yet: `/tasking choose what: missions`."), ephemeral=True)
+
+    mission_edit.autocomplete('mission')(mission_choices)
+    mission_remove.autocomplete('mission')(mission_choices)
+    mission_show.autocomplete('mission')(mission_choices)
 
     # ---- persistent boards
     board = Group(name="tasking-board", description="Persistent messages in the tasking channel")
@@ -948,26 +1115,32 @@ class ChooseView(discord.ui.View):
         self.add_item(submit)
 
 
-class BriefingModal(discord.ui.Modal, title='Edit briefing'):
-    def __init__(self, plugin: Tasking, event: str, t: model.Tasking):
+class MissionModal(discord.ui.Modal, title='Mission briefing'):
+    """Subtitle plus up to four sections; in each box the first line is the
+    heading and the rest its text. Discord markdown works. An empty box
+    removes that section."""
+
+    def __init__(self, plugin: Tasking, row: dict):
         super().__init__()
-        self.plugin, self.event = plugin, event
-        self.fields_ = {}
-        for key, label, style, limit in (('title', 'Title', discord.TextStyle.short, 256),
-                                         ('subtitle', 'Subtitle (e.g. Fulda Gap, 1972)', discord.TextStyle.short, 256),
-                                         ('situation', 'Situation', discord.TextStyle.paragraph, 4000),
-                                         ('objectives', 'Main objective(s)', discord.TextStyle.paragraph, 4000),
-                                         ('notes', 'Notes', discord.TextStyle.paragraph, 4000)):
-            item = discord.ui.TextInput(label=label, style=style, max_length=limit, required=key == 'title',
-                                        default=(getattr(t, key) or '')[:limit])
-            self.fields_[key] = item
-            self.add_item(item)
+        self.plugin, self.name = plugin, row['name']
+        self.subtitle = discord.ui.TextInput(label='Subtitle (e.g. Fulda Gap, 1972)', max_length=256,
+                                             required=False, default=row.get('subtitle') or None)
+        self.add_item(self.subtitle)
+        sections = list(row.get('sections') or [])
+        self.boxes = []
+        for n in range(model.MAX_SECTIONS):
+            box = discord.ui.TextInput(
+                label=f'Section {n + 1}: first line is the heading', style=discord.TextStyle.paragraph,
+                max_length=4000, required=False,
+                placeholder='SITUATION\nFor twenty years the inner German border…' if n == 0 else None,
+                default=model.section_box(sections[n]) if n < len(sections) else None)
+            self.boxes.append(box)
+            self.add_item(box)
 
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-        await self.plugin.save_body(self.event, {k: v.value for k, v in self.fields_.items()}, interaction.user.id)
-        await self.plugin.refresh(self.event)
-        await interaction.followup.send("Briefing updated; it carries over to next week.", ephemeral=True)
+        sections = [s for s in (model.parse_section(b.value) for b in self.boxes) if s]
+        await self.plugin.save_mission(interaction, self.name, (self.subtitle.value or '').strip(), sections)
 
 
 class BoardModal(discord.ui.Modal, title='Persistent message'):

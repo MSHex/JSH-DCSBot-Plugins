@@ -86,6 +86,7 @@ class Modal:
 
 class TextInput:
     def __init__(self, **k):
+        self.label = k.get('label')
         self.value = k.get('default') or ''
 
 
@@ -520,6 +521,49 @@ async def main():
     check('UH-1H: CAP' in forged.last_text() and post(channel, 'friday').embed.field('UH-1H (1)') is None,
           f"a tasking the aircraft cannot fly is refused ({forged.last_text()})")
 
+    print('\n11. missions: added, briefed, chosen, edited and removed from Discord, admins only')
+    denied = Interaction(1, 'Curse')
+    await p.mission_add.f(p, denied, name='Black Horse 02')
+    check('Only tasking admins' in denied.last_text() and not await p.mission('Black Horse 02'),
+          "a pilot cannot add a mission")
+    admin = Interaction(9, 'Hexe', admin=True)
+    await p.mission_add.f(p, admin, name='Black Horse 02')
+    modal = admin.modal
+    check(modal is not None and len(modal.children) == 5, "add opens the briefing form: subtitle + 4 sections")
+    modal.subtitle.value = 'Fulda Gap, 1972'
+    modal.boxes[0].value = 'SITUATION\nThe Warsaw Pact has **crossed**.\n- Meiningen\n- Fulda'
+    modal.boxes[1].value = 'OUR MAIN OBJECTIVE(S)\nSlow them down.'
+    saved = Interaction(9, 'Hexe', admin=True)
+    await modal.on_submit(saved)
+    check('Not on any post yet' in saved.last_text() and '/ 4,096 characters' in saved.last_text(),
+          f"saved, with the length against Discord's limit ({saved.last_text()})")
+    pick = Interaction(9, 'Hexe', admin=True)
+    await p.choose.f(p, pick, what='missions', event='friday')
+    view = pick.last_view()
+    await choose(view, 'Pick missions', ['Black Horse 02'], Interaction(9, 'Hexe', admin=True))
+    await click(view, 'Submit', Interaction(9, 'Hexe', admin=True))
+    desc = post(channel, 'friday').embed.description
+    check(desc == '**Fulda Gap, 1972**\n\n**SITUATION**\nThe Warsaw Pact has **crossed**.\n- Meiningen\n- Fulda'
+                  '\n\n**OUR MAIN OBJECTIVE(S)**\nSlow them down.', f"Friday shows the mission's briefing ({desc!r})")
+    check(not post(channel, 'sunday').embed.description, "Sunday does not")
+    edit = Interaction(9, 'Hexe', admin=True)
+    await p.mission_edit.f(p, edit, mission='black horse 02')
+    check(edit.modal.boxes[1].value == 'OUR MAIN OBJECTIVE(S)\nSlow them down.', "edit is prefilled")
+    edit.modal.boxes[1].value = ''
+    edit.modal.boxes[2].value = 'NOTES\n' + 'x' * 4100
+    done = Interaction(9, 'Hexe', admin=True)
+    await edit.modal.on_submit(done)
+    desc = post(channel, 'friday').embed.description
+    check('OBJECTIVE' not in desc and '**NOTES**' in desc and len(desc) <= 4096,
+          "an emptied box removes its section; the post stays within 4096")
+    check('over: the end is cut off' in done.last_text() and 'Updated: Friday Op' in done.last_text(),
+          f"an over-long briefing is reported ({done.last_text()[:90]}...)")
+    gone = Interaction(9, 'Hexe', admin=True)
+    await p.mission_remove.f(p, gone, mission='Black Horse 02')
+    check(not post(channel, 'friday').embed.description and 'took it off Friday Op' in gone.last_text()
+          and 'Black Horse 02' not in (await p.state('friday'))['body']['missions'],
+          f"remove deletes it and takes it off the post ({gone.last_text()})")
+
     print('\n8. upgrade from 1.1: the old tasking becomes the first event')
     # The 1.1 schema: tables.sql as it was just before the commit that dropped `id = 1`.
     git = ['git', '-C', str(REPO)]
@@ -535,13 +579,17 @@ async def main():
         p, channel, guild, views = make()
         legacy = await channel.send(embed=Embed(title='Old'), view=View())
         psql(f"""INSERT INTO jsh_tasking_state (id, week, body, message_id, channel_id, markers)
-                 VALUES (1, '{week}', '{{"title":"Friday Op","modules":["F-16C","Ka-50"],"taskings":["CAP","CAS"],"mods":"x","host":"y"}}',
+                 VALUES (1, '{week}', '{{"title":"Friday Op","modules":["F-16C","Ka-50"],"taskings":["CAP","CAS"],"mods":"x","host":"y","subtitle":"Fulda Gap, 1972","situation":"Old text","missions":["BH"]}}',
                          {legacy.id}, 77, '{{"tentative":"?"}}');
                  INSERT INTO jsh_tasking_pilots (week, discord_id, name, taskings, tentative)
                  VALUES ('{week}', 1, 'Curse', '{{CAS}}', TRUE);
                  INSERT INTO jsh_tasking_roles VALUES ('{week}', 1, 'Ka-50'), ('{week}', 1, 'GCI');
                  INSERT INTO jsh_tasking_leads VALUES ('{week}', 'CAS', 1);""")
-        psql((REPO / 'plugins/jsh_tasking/db/update_v1.1.sql').read_text())
+        # Every update from 1.1 on, in version order, as the bot runs them.
+        updates = sorted((REPO / 'plugins/jsh_tasking/db').glob('update_v*.sql'),
+                         key=lambda f: tuple(int(x) for x in f.stem[8:].split('.')))
+        for f in updates:
+            psql(f.read_text())
         await p.cog_load()
         await asyncio.gather(*p._tasks)                     # the start-up redraw, nothing else
         m = channel.messages[legacy.id]
@@ -557,6 +605,11 @@ async def main():
         rw = it.last_view().item('Rotary wing')
         check([o.label for o in rw.options] == ['Ka-50'] and rw.options[0].default,
               "Ka-50 is in the rotary menu, still picked")
+        moved = await p.mission('BH')
+        check(moved and moved['subtitle'] == 'Fulda Gap, 1972' and moved['sections'] == [{'heading': 'SITUATION', 'text': 'Old text'}]
+              and m.embed.description == '**Fulda Gap, 1972**\n\n**SITUATION**\nOld text',
+              f"the 1.5 briefing moved onto the event's mission, post unchanged ({m.embed.description!r})")
+        check(not (await p.state('friday'))['body'].get('situation'), "and is no longer stored on the event")
         sun = await p.state('sunday')
         check(sun['message_id'] is None and sun['body']['title'] == 'Sunday Op', "Sunday starts fresh")
 

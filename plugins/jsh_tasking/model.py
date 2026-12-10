@@ -152,7 +152,43 @@ class Tasking:
         return list(self.fixed_wing) + [m for m in self.rotary_wing if m not in self.fixed_wing]
 
 
-def description(t: Tasking) -> str:
+#: A mission's briefing: a subtitle and up to this many sections, which is
+#: what one Discord form (5 boxes) can edit at once.
+MAX_SECTIONS = 4
+
+
+def parse_section(text: str) -> Optional[dict]:
+    """A form box -> {'heading', 'text'}: the first line is the heading, the
+    rest the text. Empty -> None (the section is removed)."""
+    text = (text or '').strip('\n')
+    if not text.strip():
+        return None
+    head, _, body = text.partition('\n')
+    return {'heading': head.strip(), 'text': body.strip('\n')}
+
+
+def section_box(section: dict) -> str:
+    """The reverse of parse_section, to prefill the form."""
+    return (section.get('heading') or '') + ('\n' + section['text'] if section.get('text') else '')
+
+
+def mission_briefing(mission: dict, named: bool = False) -> str:
+    """One mission's briefing in Discord markdown: subtitle, then each
+    section as a bold heading over its text (as on the BLACK HORSE post)."""
+    parts = []
+    if named:
+        parts.append(f"__**{mission['name']}**__")
+    if mission.get('subtitle'):
+        parts.append(f"**{mission['subtitle']}**")
+    for sec in mission.get('sections') or []:
+        head, body = sec.get('heading', '').strip(), sec.get('text', '').strip()
+        parts.append('\n'.join(x for x in (f"**{head}**" if head else '', body) if x))
+    return '\n\n'.join(p for p in parts if p)
+
+
+def description(t: Tasking, missions: Iterable[dict] = ()) -> str:
+    """The post's description: any pre-1.6 event briefing, then the briefing
+    of each mission chosen for the event, in the event's order."""
     parts = []
     if t.subtitle:
         parts.append(f"**{t.subtitle}**")
@@ -160,7 +196,18 @@ def description(t: Tasking) -> str:
                        ('NOTES', t.notes)):
         if body:
             parts.append(f"**{head}**\n{body}")
-    return clip('\n\n'.join(parts), DESCRIPTION_MAX)
+    missions = list(missions)
+    parts += [mission_briefing(m, named=len(missions) > 1) for m in missions]
+    return clip('\n\n'.join(p for p in parts if p), DESCRIPTION_MAX)
+
+
+def legacy_briefing(body: dict) -> Optional[dict]:
+    """A pre-1.6 event briefing as a mission's {subtitle, sections}, or None."""
+    sections = [{'heading': h, 'text': body[k]} for k, h in (
+        ('situation', 'SITUATION'), ('objectives', 'OUR MAIN OBJECTIVE(S)'), ('notes', 'NOTES')) if body.get(k)]
+    if not sections and not body.get('subtitle'):
+        return None
+    return {'subtitle': body.get('subtitle') or '', 'sections': sections}
 
 
 BREAK = ('\u200b', '\u200b', False)

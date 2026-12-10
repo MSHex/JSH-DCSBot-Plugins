@@ -21,6 +21,50 @@ reminder more than `grace_hours` late is skipped.
 > **First start posts immediately and clears the channel.** Point `channel`
 > at an empty channel made for this.
 
+## Missions and their briefings
+
+A mission carries the briefing shown at the top of a post. Admins add, edit and
+delete missions from Discord; `/tasking choose what: missions` picks which
+ones a post shows (Friday and Sunday can share one or have their own). Editing
+a mission redraws every post that shows it.
+
+The form has a **subtitle** and **four section boxes**. In each box the first
+line is the heading and the rest is its text:
+
+```
+SITUATION
+For twenty years the inner German border has been the most watched line on earth.
+```
+
+shows as **SITUATION** in bold with the text under it. An empty box removes
+that section. With two missions on one post, each starts with its name
+underlined.
+
+**Formatting.** The text is Discord markdown: `**bold**`, `*italic*`,
+`__underline__`, `~~strike~~`, `- ` and `1. ` lists, `> ` quotes, `` `code` ``,
+`||spoilers||`, `[links](https://…)` and custom emoji `<:name:id>`. Mentions
+show but do not ping. `#` headings depend on the Discord client inside embeds;
+use a heading line (bold) instead.
+
+**Length limits (Discord's).**
+
+| What | Limit |
+| --- | --- |
+| Subtitle | 256 characters |
+| One section box | 4,000 characters |
+| **The whole briefing in a post** (every mission on it, headings included) | **4,096 characters** |
+| The whole post, sign-ups included | 6,000 characters |
+
+Saving a mission replies with its length, e.g. *Briefing: 1,234 / 4,096
+characters*, and says how much is cut if it is over. Past 4,096 the end is cut
+off. As sign-ups fill the post toward 6,000, the briefing is shortened from
+the end too; sign-ups are never dropped. `/tasking-mission show` previews it.
+
+The pre-1.6 briefing (subtitle, Situation, Objectives, Notes on the post) is
+moved onto the post's first mission on the first start, or onto a new
+mission named after the post if none was chosen. `/tasking edit` is replaced
+by `/tasking-mission edit`.
+
 ## Events
 
 ```yaml
@@ -77,9 +121,13 @@ marker from an older config still works as `unsure`.
 
 | Command | Who | What |
 | --- | --- | --- |
-| `/tasking edit event:` | admins | Title, subtitle, Situation, Objectives, Notes (a form, prefilled) |
 | `/tasking details event:` | admins | Time (`2026-12-15 19:00` UTC, used when the event has no `discord_event`), map, banner, title |
-| `/tasking choose what: event:` | admins | Missions, fixed_wing, rotary_wing or taskings for that event (from the yaml lists), then **Submit** |
+| `/tasking choose what: event:` | admins | Missions (from `/tasking-mission`), fixed_wing, rotary_wing or taskings (from the yaml) for that event, then **Submit** |
+| `/tasking-mission add name:` | admins | Add a mission; opens its briefing form |
+| `/tasking-mission edit mission:` | admins | Edit its briefing: subtitle + up to 4 sections (prefilled form) |
+| `/tasking-mission remove mission:` | admins | Delete it and take it off every post |
+| `/tasking-mission show mission:` | anyone | Preview its briefing privately, with its length |
+| `/tasking-mission list` | anyone | Missions and the posts using them |
 | `/tasking marker kind: value:` | admins | Change the unsure / multiple / winglead marker (every post) |
 | `/tasking post event: here: mention: roles:` | admins | Spawn the posts now without a reset (nothing cleared, sign-ups kept); every event unless `event` is given. `here: True` posts in the current channel. `mention` (default **False**) pings `roles` — one or more, typed as `@Pilots @Hexe` or IDs — or `pilot_roles` if left empty. Each event's previous post is removed so only one is live |
 | `/tasking reset` | admins | Run the weekly reset now (clears the channel and sign-ups) |
@@ -100,7 +148,7 @@ Everything an admin changes is kept until an admin changes it again.
    fill in `channel`, `pilot_roles`, `intel_channel`, `admins`.
 3. The bot needs, in that channel: View, Send Messages, Embed Links, Manage
    Messages, Read Message History, and Manage Permissions for `read_only`.
-4. Restart. Then `/tasking edit`, `/tasking details`, `/tasking choose`.
+4. Restart. Then `/tasking-mission add`, `/tasking details`, `/tasking choose`.
    To try it without touching the real channel or pinging anyone, run
    `/tasking post here: True` in a test channel (`mention` defaults to False).
 

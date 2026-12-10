@@ -35,8 +35,13 @@ DEFAULT:
     - label: Egypt Went Rogue Intel
       url: https://example.com/intel
 
-  # What /tasking choose offers. Pick per week; the choice carries over.
+  # Missions live in the database and are managed in Discord by admins
+  # (/tasking-mission add / edit / remove), each with its own briefing. Names
+  # here are only added on first start. /tasking choose what: missions picks
+  # which ones a post shows; the choice carries over week to week.
   missions: [Black Horse 02, Egypt Went Rogue]
+
+  # What /tasking choose offers for aircraft and taskings.
   fixed_wing: [A-10C II, AJS-37, AV-8B, C-130J-30, F-4E Pilot, F-4E RIO, F-5E, F-14 Pilot, F-14 RIO,
                F-15C, F-15E, F-16C, F/A-18C, JF-17, M-2000C, MiG-29, Mirage F1]   # max 25
   rotary_wing: [AH-64D CPG, AH-64D Pilot, CH-47F, Ka-50, Mi-8MT, Mi-24P, OH-58D, UH-1H]    # max 25

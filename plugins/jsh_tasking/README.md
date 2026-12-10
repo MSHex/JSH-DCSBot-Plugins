@@ -4,7 +4,7 @@ A weekly tasking board in a dedicated, read-only Discord channel, modelled on
 the "BLACK HORSE 02" event post. One post per event (Friday, Sunday, ...),
 each with its own admin-written briefing, aircraft, taskings and sign-ups:
 sign-ups by fixed-wing or rotary-wing aircraft or support role, the taskings
-flown in each aircraft, a winglead per tasking, intel links, persistent extra
+flown in each aircraft, flight packages under a callsign, intel links, persistent extra
 messages, and scheduled pings. Runs on the **master** node only.
 
 ## What happens each week (UTC)
@@ -105,17 +105,58 @@ is shown instead (one warning in the log).
     Mi-24P: [DEAD, CAS, Escort, Recon, Logistics, CSAR]
     F-15C:  [CAP, Escort]
   ```
-- **Winglead** — your taskings across all your aircraft; tick the ones you
-  lead, then **Submit**. One winglead per tasking per event. Dropping a tasking
-  from your aircraft gives up its winglead.
+- **Create flight**, **Join flight**, **Leave flight** — flight packages;
+  see below.
 - **GCI**, **Blue Tactical Commander**, **Game Master** (was Package Planner) — toggle buttons,
   combinable with aircraft. They start their own row in the post.
 - **Unsure** (was Tentative), **Declined**, **Withdraw**.
 - Link buttons for the intel channel and `intel_links` (5 at most).
 
-Markers (`*` unsure, `+` multiple roles, `★` winglead) come from `markers:`
+Markers (`*` unsure, `+` multiple roles, `★` flight lead) come from `markers:`
 and can be changed live with `/tasking marker` — emoji work. A `tentative:`
 marker from an older config still works as `unsure`.
+
+## Flight packages
+
+Pilots group into **flights of 1–4** under one callsign, to fly together. They
+show at the top of the post as **Packages**, one column per flight:
+
+```
+Weasel 1 · SEAD/DEAD · mixed        Viper 2 · CAP · F-16C only
+1-1 ★ Red — F-16C                   2-1 ★ Clausewitz
+1-2 Grinds — F-16C                  3 open
+1-3 Curse — F/A-18C
+1 open
+```
+
+- **Create flight** (anyone signed up with an aircraft): your aircraft for
+  it, its taskings (one or several, a multirole package), its **primary
+  role**, and **Similar** (every seat flies your type) or **Dissimilar**
+  (mixed). Submit. You're 1-1, the flight lead (★).
+- **The callsign** comes from the primary role's pool. With
+  `flights.callsigns: random` (default) the bot draws a name no other flight
+  in the event uses yet; once all are used, one with the next number
+  (`Weasel 2`). With `pick`, the creator chooses from the pool. A helicopter
+  flight flying CAS, DEAD, Escort or Recon uses the **Attack helicopters**
+  pool. The built-in pools hold traditional USAF/USN/USMC/Army callsigns,
+  without DCS's AI AWACS and tanker names or brevity words; list a role
+  under `flights.pools` to replace its names.
+- **Join flight**: flights with a seat your aircraft can take. In a Similar
+  flight, only the lead's type; in any flight, an aircraft that can fly at
+  least one of its taskings (`capabilities`). A seat that can't fly them all
+  shows its part (`JF-17 [CAP]`). Seats fill **one type per element** (1-1/1-2,
+  1-3/1-4), so a mixed four-ship pairs like jets.
+- **Several flights per pilot**: a pilot flying two modules can hold a seat
+  in a flight for each.
+- **Leave flight**: frees your seat. If the lead leaves, the next seat leads;
+  an empty flight disappears. Withdraw, Declined and dropping the aircraft
+  from your sign-up also free your seats.
+- Flights belong to the week and the event, and go at the Monday reset.
+- With more flights than the post has room for (25 fields), the rest are
+  listed one line each under **More flights**.
+
+Flights replace the per-tasking winglead of 1.7 and earlier; old wingleads
+are not carried over.
 
 ## Discord Commands
 

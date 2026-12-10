@@ -28,10 +28,17 @@ Last updated 2026-12-04.
   `bg_geometry2_backup_20261130`, `bg_missions_…`, `bg_task_…`,
   `bgb_items_…`, `bgb_sessions_backup_20261130`.
 
+- [ ] **jsh_tasking 1.8 flight packages, live check.** On the Friday post:
+  create a flight from each menu path (one tasking; multirole with a primary
+  role; Similar and Dissimilar), join from a second account, leave as lead,
+  and check the callsign drawn matches the primary role.
+
 ## Open — needs a decision
 
-- [x] **jsh_tasking flight packages: decided** (2026-12-10); ready to build.
-  See [Planned: flight packages](#planned-jsh_tasking-flight-packages) below.
+- [x] **jsh_tasking flight packages: built** in jsh_tasking 1.8. The design
+  record is under [Flight packages](#planned-jsh_tasking-flight-packages-built-in-18)
+  below. Not yet done: admin commands to rename a flight, move pilots or
+  pre-create flights; a `/jsh doctor` check of `flights.pools`.
 
 ## Open — not in this repo
 
@@ -51,7 +58,7 @@ Last updated 2026-12-04.
   this; a real fix is a DCSBattleground change, which we cannot ship (no
   licence) — would have to go upstream.
 
-## Planned: jsh_tasking flight packages
+## Planned: jsh_tasking flight packages (built in 1.8)
 
 **Goal.** Encourage coordination by grouping sign-ups into **flights of 1–4
 pilots**, each with a **callsign** and its own **flight lead**, instead of one
@@ -211,7 +218,7 @@ flies one type where possible: 1-1/1-2 F/A-18C, 1-3/1-4 F-16C. Element leads
 then fly the same jet as their wingmen.
 
 **Data.** New table `jsh_tasking_flights (week, event, flight_id, taskings
-TEXT[], primary_role, callsign, number, similar BOOLEAN, created_by)` with `UNIQUE (week, event, callsign,
+TEXT[], primary_role, callsign, number, same_type BOOLEAN, created_by)` with `UNIQUE (week, event, callsign,
 number)`, and `jsh_tasking_flight_seats (week, event, flight_id, seat 1–4,
 discord_id)` with `UNIQUE (flight_id, discord_id)` (one seat per flight; a
 pilot may hold seats in several flights). Each seat stores its

@@ -47,6 +47,16 @@ DEFAULT:
   rotary_wing: [AH-64D CPG, AH-64D Pilot, CH-47F, Ka-50, Mi-8MT, Mi-24P, OH-58D, UH-1H]    # max 25
   taskings: [SEAD, DEAD, CAP, Strike, CAS, Escort, Recon, Logistics, CSAR]
 
+  # Flight packages: 1-4 pilots under one callsign; seat 1 is the flight lead.
+  # The callsign comes from the pool of the flight's primary role, which its
+  # creator picks. Built-in pools cover every tasking; list a role under
+  # `pools` to replace its names.
+  flights:
+    callsigns: random         # random (default): the bot draws it | pick: the creator chooses
+    # pools:
+    #   SEAD: [Weasel, Wild, Stinger, Venom]
+    #   Attack helicopters: [Apache, Gunfighter, Scarface]
+
   # What each aircraft can fly: its tasking menu offers only these. Names
   # match fixed_wing / rotary_wing exactly; an aircraft left out can fly any.
   capabilities:

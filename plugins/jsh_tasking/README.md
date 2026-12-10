@@ -146,6 +146,16 @@ Weasel 1 · SEAD/DEAD · mixed        Viper 2 · CAP · F-16C only
   least one of its taskings (`capabilities`). A seat that can't fly them all
   shows its part (`JF-17 [CAP]`). Seats fill **one type per element** (1-1/1-2,
   1-3/1-4), so a mixed four-ship pairs like jets.
+- **Multicrew aircraft share a seat.** A flight's four seats are four
+  *aircraft*. `AH-64D Pilot` and `AH-64D CPG` are the two crew positions of
+  one AH-64D: a CPG joining goes into the first AH-64D in the flight that
+  has no CPG yet, so Curse (Pilot) and Fred (CPG) share 1-1:
+  `1-1 ★ Curse (Pilot) · Fred (CPG) — AH-64D`. Two crewed AH-64Ds are four
+  people in two seats, with two left open. A crew position nobody has taken
+  shows as open (`Goku (Pilot) · *CPG open*`). Names ending in Pilot, CPG,
+  RIO, WSO, Gunner, Operator, Navigator or Copilot are recognised; list any
+  other pair under `multicrew:`. The flight lead is the pilot of the first
+  aircraft; if they leave, their back-seater keeps the seat and leads.
 - **Several flights per pilot**: a pilot flying two modules can hold a seat
   in a flight for each.
 - **Leave flight**: frees your seat. If the lead leaves, the next seat leads;

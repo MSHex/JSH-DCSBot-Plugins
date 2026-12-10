@@ -310,9 +310,9 @@ class Log:
 CFG = {
     'enabled': True, 'channel': 77, 'admin_roles': ['DCS Admin'], 'pilot_roles': [5],
     'fixed_wing': ['F-16C', 'F/A-18C', 'A-10C II', 'AV-8B', 'F-15E'],
-    'rotary_wing': ['Ka-50', 'AH-64D Pilot', 'UH-1H'],
+    'rotary_wing': ['Ka-50', 'AH-64D Pilot', 'UH-1H', 'AH-64D CPG'],
     'taskings': ['CAP', 'CAS', 'DEAD', 'Strike'],
-    'capabilities': {'UH-1H': ['CAS'], 'AH-64D Pilot': ['CAS', 'DEAD']},
+    'capabilities': {'UH-1H': ['CAS'], 'AH-64D Pilot': ['CAS', 'DEAD'], 'AH-64D CPG': ['CAS', 'DEAD']},
     'events': [{'key': 'friday', 'title': 'Friday Op', 'discord_event': 900},
                {'key': 'sunday', 'title': 'Sunday Op'}],
 }
@@ -417,7 +417,7 @@ async def main():
     placeholders = [c.placeholder for c in picker.children if c.placeholder]
     check(len(placeholders) == 2 and 'Fixed wing' in placeholders[0] and 'Rotary wing' in placeholders[1],
           f"two menus (got {placeholders})")
-    check([o.label for o in picker.item('Rotary wing').options] == ['Ka-50', 'AH-64D Pilot', 'UH-1H'],
+    check([o.label for o in picker.item('Rotary wing').options] == ['Ka-50', 'AH-64D Pilot', 'UH-1H', 'AH-64D CPG'],
           "the rotary menu holds only helicopters")
     await choose(picker, 'Fixed wing', ['F/A-18C'], Interaction())
     await choose(picker, 'Rotary wing', ['Ka-50'], Interaction())
@@ -522,14 +522,14 @@ async def main():
     name1 = next((n for n in dead_pool if f"You lead **{n} 1**" in lead), None)
     check(name1 is not None and 'DEAD/CAP' in lead, f"random callsign from the DEAD pool ({lead})")
     title1 = f"{name1} 1 · DEAD/CAP · mixed"
-    check(packages().get(title1) == '1-1 ★ Curse — F/A-18C\n*3 open*' and packages().get('Packages') == '1 flight · 1 seat taken · 3 open',
+    check(packages().get(title1) == '1-1 ★ Curse — F/A-18C\n*3 open*' and packages().get('Packages') == '1 flight · 1 aircraft · 3 open',
           f"the flight on the post ({packages()})")
 
     await join(2, 'Papa', title1)
     await join(4, 'Kite', title1)
     check(packages().get(title1) == '1-1 ★ Curse — F/A-18C\n1-3 Papa — F-16C\n1-4 Kite — F-16C\n*1 open*',
           f"one type per element: the F-16s take 1-3 and 1-4 ({packages().get(title1)!r})")
-    check(packages().get('Packages') == '1 flight · 3 seats taken · 1 open', "the heading counts, with no blank line")
+    check(packages().get('Packages') == '1 flight · 3 aircraft · 1 open', "the heading counts, with no blank line")
 
     done, _, _ = await create(2, 'Papa', None, ['DEAD'], None, similar=True)
     name2 = next((n for n in dead_pool if f"You lead **{n} 1**" in said(done)), None)
@@ -580,7 +580,32 @@ async def main():
           f"picked: Reaper 1, then Reaper 2 ({said(picked)} / {said(again)})")
     p.locals['DEFAULT'].pop('flights')
     check(not any(' · ' in n for n, _, _ in post(channel, 'sunday').embed.fields), "Sunday has no flights")
+    print('\n4b. multicrew: a crew shares one aircraft seat')
     psql("DELETE FROM jsh_tasking_flights;")
+    crews = [(1, 'Curse', 'AH-64D Pilot'), (5, 'Fred', 'AH-64D CPG'), (6, 'Goku', 'AH-64D Pilot'),
+             (7, 'Wraith', 'AH-64D CPG')]
+    for uid, who, module in crews:
+        await sign_up(p, channel, 'friday', fw=[], rw=[module], taskings={module: ['CAS']}, uid=uid, name=who)
+    done, _, _ = await create(1, 'Curse', None, ['CAS'], similar=True)
+    heli = tk.model.DEFAULT_POOLS['Attack helicopters']
+    name = next((n for n in heli if f"**{n} 1**" in said(done)), None)
+    title = f"{name} 1 · CAS · AH-64D only"
+    joined = await join(5, 'Fred', title)
+    check('-1** in the AH-64D CPG, with Curse' in said(joined), f"the CPG joins the lead's AH-64D ({said(joined)})")
+    await join(6, 'Goku', title)
+    await join(7, 'Wraith', title)
+    check(packages().get(title) == f'1-1 ★ Curse (Pilot) · Fred (CPG)\n1-2 Goku (Pilot) · Wraith (CPG)\n*2 open*',
+          f"two crewed AH-64Ds: four people, two seats, two open ({packages().get(title)!r})")
+    check(packages().get('Packages') == '1 flight · 2 aircraft (4 crew) · 2 open', f"the count ({packages().get('Packages')})")
+    check(int(psql("SELECT count(*) FROM jsh_tasking_flight_seats;").strip()) == 4
+          and int(psql("SELECT count(DISTINCT seat) FROM jsh_tasking_flight_seats;").strip()) == 2,
+          "stored as 4 crew in 2 aircraft seats")
+    await click(post(channel, 'friday').view, 'withdraw', Interaction(1, 'Curse'))
+    check(packages().get(title, '').startswith('1-1 ★ Fred (CPG) · *Pilot open*'),
+          f"the lead's pilot leaves: his CPG stays in 1-1 and leads ({packages().get(title)!r})")
+    psql("DELETE FROM jsh_tasking_flights;")
+    for uid, who, _ in crews[1:]:
+        await click(post(channel, 'friday').view, 'withdraw', Interaction(uid, who))
     await sign_up(p, channel, 'friday', fw=['F/A-18C'], rw=[], taskings={'F/A-18C': ['CAP']})
     await sign_up(p, channel, 'sunday', fw=['F-16C'], taskings={'F-16C': ['DEAD']}, uid=2, name='Papa')
 

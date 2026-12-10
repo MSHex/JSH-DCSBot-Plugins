@@ -92,7 +92,10 @@ CREATE TABLE IF NOT EXISTS jsh_tasking_flight_seats (
     event TEXT NOT NULL,
     discord_id BIGINT NOT NULL,
     aircraft TEXT NOT NULL,
-    PRIMARY KEY (flight_id, seat),
+    -- A multicrew aircraft's crew share its seat, one per position
+    -- ('Pilot', 'CPG', 'RIO', ...); '' for a single-seater.
+    position TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (flight_id, seat, position),
     UNIQUE (flight_id, discord_id),
     FOREIGN KEY (week, event, discord_id) REFERENCES jsh_tasking_pilots (week, event, discord_id)
         ON UPDATE CASCADE ON DELETE CASCADE

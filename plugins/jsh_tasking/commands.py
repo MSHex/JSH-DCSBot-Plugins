@@ -104,6 +104,11 @@ class Tasking(Plugin):
         """`random` (default): the bot draws the callsign. `pick`: the creator chooses."""
         return 'pick' if str(self.flights_cfg().get('callsigns', 'random')).lower() == 'pick' else 'random'
 
+    def multicrew(self) -> dict[str, list[str]]:
+        """{aircraft: [crew modules]} from the yaml; crew positions are also
+        recognised by name ("AH-64D CPG") without it."""
+        return {str(k): [str(m) for m in (v or [])] for k, v in (self.cfg().get('multicrew') or {}).items()}
+
     def pools(self) -> dict[str, list[str]]:
         return model.pools_of(self.flights_cfg().get('pools'))
 
@@ -263,6 +268,7 @@ class Tasking(Plugin):
                                {'c': Jsonb(changes), 'u': user_id, 'e': event})
 
     async def pilots(self, week, event: str) -> tuple[list[model.Pilot], list[model.Flight]]:
+        mc = self.multicrew()
         async with self.apool.connection() as conn:
             cur = await conn.cursor(row_factory=dict_row).execute("""
                 SELECT p.discord_id, p.name, p.tentative, p.declined,
@@ -277,8 +283,9 @@ class Tasking(Plugin):
                                   r['tentative'], r['declined']) for r in await cur.fetchall()]
             cur = await conn.cursor(row_factory=dict_row).execute("""
                 SELECT f.id, f.taskings, f.primary_role, f.callsign, f.number, f.same_type,
-                       COALESCE(json_agg(json_build_array(s.seat, s.discord_id, p.name, s.aircraft)
-                                         ORDER BY s.seat) FILTER (WHERE s.seat IS NOT NULL), '[]') AS seats
+                       COALESCE(json_agg(json_build_array(s.seat, s.discord_id, p.name, s.aircraft, s.position)
+                                         ORDER BY s.seat, s.position) FILTER (WHERE s.seat IS NOT NULL),
+                                '[]') AS seats
                 FROM jsh_tasking_flights f
                 LEFT JOIN jsh_tasking_flight_seats s ON s.flight_id = f.id
                 LEFT JOIN jsh_tasking_pilots p
@@ -287,7 +294,8 @@ class Tasking(Plugin):
                 GROUP BY f.id ORDER BY f.id""", {'w': week, 'e': event})
             flights = [model.Flight(r['id'], list(r['taskings'] or []), r['primary_role'], r['callsign'],
                                     r["number"], r["same_type"],
-                                    [model.Seat(int(a), int(b), c or str(b), d) for a, b, c, d in r['seats']])
+                                    [model.Seat(int(a), int(b), c or str(b), d, e or '') for a, b, c, d, e in r['seats']],
+                                    multicrew=mc)
                        for r in await cur.fetchall()]
         return pilots, flights
 
@@ -402,7 +410,7 @@ class Tasking(Plugin):
                                             ephemeral=True)
             return
         caps = self.capabilities()
-        open_to_me = [(f, model.joinable_aircraft(f, mine, t, caps)) for f in flights
+        open_to_me = [(f, model.joinable_aircraft(f, mine, t, caps, self.multicrew())) for f in flights
                       if f.open and not f.has(me.discord_id)]
         open_to_me = [(f, able) for f, able in open_to_me if able]
         if not open_to_me:
@@ -427,13 +435,12 @@ class Tasking(Plugin):
         """After seats go: a flight that lost its lead is led by its next seat,
         and an empty flight is gone."""
         p = {'w': week, 'e': event}
+        # The whole next aircraft moves up, crew and all.
         await conn.execute("""
             UPDATE jsh_tasking_flight_seats s SET seat = 1
-            FROM (SELECT DISTINCT ON (flight_id) flight_id, seat FROM jsh_tasking_flight_seats
+            FROM (SELECT flight_id, MIN(seat) AS seat FROM jsh_tasking_flight_seats
                   WHERE week = %(w)s AND event = %(e)s
-                    AND flight_id NOT IN (SELECT flight_id FROM jsh_tasking_flight_seats
-                                          WHERE week = %(w)s AND event = %(e)s AND seat = 1)
-                  ORDER BY flight_id, seat) m
+                  GROUP BY flight_id HAVING MIN(seat) > 1) m
             WHERE s.flight_id = m.flight_id AND s.seat = m.seat""", p)
         await conn.execute("""
             DELETE FROM jsh_tasking_flights f WHERE week = %(w)s AND event = %(e)s
@@ -490,11 +497,12 @@ class Tasking(Plugin):
                     await interaction.followup.send("Couldn't get a free callsign; try again.", ephemeral=True)
                     return
                 await conn.execute("INSERT INTO jsh_tasking_flight_seats (flight_id, seat, week, event, "
-                                   "discord_id, aircraft) VALUES (%(f)s, 1, %(w)s, %(e)s, %(u)s, %(a)s)",
+                                   "discord_id, aircraft, position) "
+                                   "VALUES (%(f)s, 1, %(w)s, %(e)s, %(u)s, %(a)s, %(p)s)",
                                    {'f': flight_id, 'w': week, 'e': event, 'u': interaction.user.id,
-                                    'a': aircraft})
+                                    'a': aircraft, 'p': model.crew_of(aircraft, self.multicrew())[1]})
         await self.refresh(event)
-        kind = f"{aircraft} only" if similar else 'mixed aircraft'
+        kind = f"{model.crew_of(aircraft, self.multicrew())[0]} only" if similar else 'mixed aircraft'
         await interaction.followup.send(f"You lead **{name} {number}** ({'/'.join([primary] + [x for x in taskings if x != primary])}, "
                                         f"{kind}). Others join with **Join flight**.", ephemeral=True)
 
@@ -510,28 +518,32 @@ class Tasking(Plugin):
         if flight.has(interaction.user.id):
             await interaction.followup.send(f"You're already in {flight.callsign} {flight.number}.", ephemeral=True)
             return
-        if aircraft not in model.joinable_aircraft(flight, self.my_aircraft(me), t, self.capabilities()):
+        mc = self.multicrew()
+        if aircraft not in model.joinable_aircraft(flight, self.my_aircraft(me), t, self.capabilities(), mc):
             await interaction.followup.send(f"The {aircraft} can't take a seat in {flight.callsign} "
                                             f"{flight.number}.", ephemeral=True)
             return
-        seat = model.seat_for(flight, aircraft)
+        seat = model.seat_for(flight, aircraft, mc)
+        position = model.crew_of(aircraft, mc)[1]
         if seat is None:
             await interaction.followup.send(f"{flight.callsign} {flight.number} is full.", ephemeral=True)
             return
         async with self.apool.connection() as conn:
             cur = await conn.execute("""
-                INSERT INTO jsh_tasking_flight_seats (flight_id, seat, week, event, discord_id, aircraft)
-                VALUES (%(f)s, %(s)s, %(w)s, %(e)s, %(u)s, %(a)s)
+                INSERT INTO jsh_tasking_flight_seats (flight_id, seat, week, event, discord_id, aircraft, position)
+                VALUES (%(f)s, %(s)s, %(w)s, %(e)s, %(u)s, %(a)s, %(p)s)
                 ON CONFLICT DO NOTHING RETURNING seat""",
                                      {'f': flight_id, 's': seat, 'w': state['week'], 'e': event,
-                                      'u': interaction.user.id, 'a': aircraft})
+                                      'u': interaction.user.id, 'a': aircraft, 'p': position})
             took = await cur.fetchone()
         if not took:
             await interaction.followup.send("Someone took that seat a moment ago; try again.", ephemeral=True)
             return
         await self.refresh(event)
-        await interaction.followup.send(f"You're **{flight.callsign} {flight.number}-{seat}** in the {aircraft}.",
-                                        ephemeral=True)
+        crew = [s.name for s in flight.slots.get(seat, [])]
+        await interaction.followup.send(
+            f"You're **{flight.callsign} {flight.number}-{seat}** in the {aircraft}"
+            + (f", with {', '.join(crew)}." if crew else '.'), ephemeral=True)
 
     async def leave_flights(self, interaction: discord.Interaction, event: str, flight_ids: list[int]) -> None:
         if not interaction.response.is_done():
@@ -1271,7 +1283,8 @@ class CreateFlightView(discord.ui.View):
         menu = discord.ui.Select(placeholder='Similar (all one type) or Dissimilar (mixed)?', min_values=0,
                                  max_values=1, row=3, options=[
             discord.SelectOption(label='Similar', value='Similar', default='Similar' in chosen,
-                                 description=f"Every seat flies the {self.aircraft}" if self.aircraft else None),
+                                 description=(f"Every seat flies the {model.crew_of(self.aircraft, plugin.multicrew())[0]}"
+                                              if self.aircraft else None)),
             discord.SelectOption(label='Dissimilar', value='Dissimilar', default='Dissimilar' in chosen,
                                  description='Any aircraft that can fly one of its taskings')])
         self._menu(menu, 'similar')

@@ -140,7 +140,7 @@ earning access, raise some `ShopRankRequirements` values into the 11–20 range.
 | `/ranks grant user rank [reason]` | Assign a rank by hand |
 | `/ranks revoke user` | Remove a manually assigned rank |
 | `/ranks grants` | List every manually assigned rank |
-| `/rankup-ping on\|off` | anyone | Turn the ping on your own rank-up announcements off (or back on). The card is still posted and names you; it just doesn't notify you. Every card says so in its footer unless `promotions.ping_hint: false`. |
+| `/rankup-ping on\|off` | Anyone: Turn the ping on your own rank-up announcements off (or back on). The card is still posted and names you; it just doesn't notify you. Every card says so in its footer unless `promotions.ping_hint: false`. |
 | `/ranks sync` | Re-apply the Discord role for every granted rank |
 | `/ranks decay [apply]` | List rank roles inactivity decay has taken away; `apply:True` lowers them |
 

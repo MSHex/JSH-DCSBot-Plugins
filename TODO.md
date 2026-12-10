@@ -73,11 +73,21 @@ loose list per aircraft. The flight lead **replaces** the per-tasking winglead.
 
 ```
 Packages
-Weasel 1  SEAD/DEAD   F-16C ×2    ★ Dagger 2-2 | Red · Dagger 2-4 | Grinds
-Hawg 1    CAS         A-10C II ×1 ★ Hexe 1-1 | Curse · (3 open)
-Viper 2   CAP/Strike  F/A-18C ×1  ★ Dragon 1-1 | Goku · (3 open)
-Jolly 1   CSAR        Mi-24P ×1   ★ Horus 1-4 | Fredoflitz
+Weasel 1 · SEAD/DEAD
+  1-1 ★ Dagger 2-2 | Red       F-16C
+  1-2   Hexe 1-1 | Curse       F/A-18C
+  1-3   Dagger 2-4 | Grinds    F-16C
+Viper 2 · CAP/Strike
+  2-1 ★ Dragon 1-1 | Goku      F/A-18C
+  2-2   Dagger 1-2 | Wraith    JF-17
+  (2 open)
+Jolly 1 · CSAR
+  1-1 ★ Horus 1-4 | Fredoflitz Mi-24P
 ```
+
+Each seat shows its pilot **and that pilot's aircraft**, because a flight is
+often mixed (F/A-18 + F-16). If the post runs short on space, a compact form
+is one line per flight: `Weasel 1 · SEAD/DEAD · F-16C ×2, F/A-18C · ★ Red`.
 
 The aircraft columns underneath stay as they are.
 
@@ -93,10 +103,14 @@ The aircraft columns underneath stay as they are.
   - 1-4 element wingman
 - **1–4 seats.** The pilot in seat 1 is the flight lead (★). If the lead leaves,
   seat 2 moves up.
-- **Aircraft**: whatever each member signed up with. A flight may be mixed
-  (an F-16 and an F/A-18 on one SEAD flight). A pilot can join if at least one
-  of their aircraft can fly **every** tasking of the flight (`capabilities`),
-  so a CAP/Strike flight doesn't take an F-15C.
+- **Mixed aircraft are normal** (F/A-18 + F-16, F-15C + F-15E). Each seat
+  records **which of the pilot's signed-up aircraft** it is for; joining asks
+  which, if the pilot signed up with more than one. That is also how one pilot
+  in two flights shows which module is in each.
+- **Who can join**: the seat's aircraft must fly **at least one** of the
+  flight's taskings (`capabilities`). In a CAP/Strike package, an F-15C takes
+  the CAP and an F-15E the Strike. The seat shows which part each flies only
+  if it can't fly all of them (`F-15C [CAP]`).
 
 **How pilots use it (proposal).**
 
@@ -136,9 +150,8 @@ the mission's flight, so a pilot hears the same name on the radio.
 TEXT[], callsign, number, created_by)` with `UNIQUE (week, event, callsign,
 number)`, and `jsh_tasking_flight_seats (week, event, flight_id, seat 1–4,
 discord_id)` with `UNIQUE (flight_id, discord_id)` (one seat per flight; a
-pilot may hold seats in several flights). Worth deciding while building:
-record which signed-up aircraft each seat is for, so a pilot's two flights
-show which module each is in. These replace `jsh_tasking_leads`, since the lead is seat 1. Both are
+pilot may hold seats in several flights). Each seat stores its
+`aircraft` (one of the pilot's signed-up aircraft). These replace `jsh_tasking_leads`, since the lead is seat 1. Both are
 per week and event and cleared at the reset like sign-ups, with seats
 cascading from `jsh_tasking_pilots`.
 

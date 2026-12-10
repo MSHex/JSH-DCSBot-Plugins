@@ -54,7 +54,7 @@ is shown instead (one warning in the log).
 - **Winglead** — your taskings across all your aircraft; tick the ones you
   lead, then **Submit**. One winglead per tasking per event. Dropping a tasking
   from your aircraft gives up its winglead.
-- **GCI**, **Blue Tactical Commander**, **Package Planner** — toggle buttons,
+- **GCI**, **Blue Tactical Commander**, **Game Master** (was Package Planner) — toggle buttons,
   combinable with aircraft. They start their own row in the post.
 - **Unsure** (was Tentative), **Declined**, **Withdraw**.
 - Link buttons for the intel channel and `intel_links` (5 at most).

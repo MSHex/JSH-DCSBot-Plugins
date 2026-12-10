@@ -500,8 +500,12 @@ async def main():
     check(len([m for lvl, m in p.log.lines if lvl == 'warning' and '900' in m]) == 1, "warned once only")
 
     print('\n8. upgrade from 1.1: the old tasking becomes the first event')
-    old_tables = subprocess.run(['git', '-C', str(REPO), 'show', 'main:plugins/jsh_tasking/db/tables.sql'],
-                                capture_output=True, text=True).stdout
+    # The 1.1 schema: tables.sql as it was just before the commit that dropped `id = 1`.
+    git = ['git', '-C', str(REPO)]
+    path = 'plugins/jsh_tasking/db/tables.sql'
+    rev = subprocess.run(git + ['log', '-1', '--format=%H', '-S', 'CHECK (id = 1)', '--', path],
+                         capture_output=True, text=True).stdout.strip()
+    old_tables = subprocess.run(git + ['show', f'{rev}^:{path}'], capture_output=True, text=True).stdout
     if 'CHECK (id = 1)' not in old_tables:
         check(False, "could not read the 1.1 tables.sql from main")
     else:

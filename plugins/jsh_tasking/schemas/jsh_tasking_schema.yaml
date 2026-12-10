@@ -156,7 +156,7 @@ mapping:
       fixed_wing:
         type: seq
         nullable: false
-        desc: Fixed-wing aircraft /tasking choose offers (max 25), in their own sign-up menu. GCI, Blue Tactical Commander and Package Planner are separate buttons.
+        desc: Fixed-wing aircraft /tasking choose offers (max 25), in their own sign-up menu. GCI, Blue Tactical Commander and Game Master are separate buttons.
         example: "[A-10C II, F-16C, F/A-18C]"
         sequence:
           - type: str

@@ -135,7 +135,7 @@ class TestEmbed:
         t, pilots = board()
         f = as_dict(model.fields(t, pilots, {}, {}, []))
         assert 'F-5 (0)' not in f
-        assert f['Package Planner (0)'] == 'No signups yet'
+        assert f['Game Master (0)'] == 'No signups yet'
 
     def test_missions_and_intel(self):
         t, pilots = board(missions=['Black Horse 02', 'Egypt Went Rogue'])

@@ -444,6 +444,12 @@ def _fields(t: Tasking, pilots: Iterable[Pilot], flights: list[Flight], markers:
     if t.missions:
         out.append(('Missions', clip(' • '.join(t.missions), FIELD_VALUE_MAX), False))
     if t.taskings or flights:
+        if out:
+            # A blank line between the details above (Time, Map, Missions)
+            # and Packages. An empty line alone is trimmed by Discord; a
+            # zero-width space is not.
+            name, value, inline = out[-1]
+            out[-1] = (name, clip(value, FIELD_VALUE_MAX - 2) + '\n\u200b', inline)
         out += packages(t, flights, capabilities, markers, shown)
 
     # Fixed wing, then rotary wing, each group on its own rows. Unused

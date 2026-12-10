@@ -402,7 +402,7 @@ async def main():
     names = [n for n, _, _ in fri.embed.fields]
     check('Required Mods' not in names and 'Host' not in names, f"no Required Mods / Host fields ({names[:4]})")
     ts = int(start.timestamp())
-    check(fri.embed.field('Time') == f"<t:{ts}:F> (<t:{ts}:R>) — [Event](https://discord.com/events/1/900)",
+    check(fri.embed.field('Time').removesuffix('\n\u200b') == f"<t:{ts}:F> (<t:{ts}:R>) — [Event](https://discord.com/events/1/900)",
           f"Friday's time comes from Discord event 900 (got {fri.embed.field('Time')})")
     check(sun.embed.field('Time') is None, "Sunday has no event and no /tasking details time: no Time field")
     labels = [c.label for c in fri.view.children]

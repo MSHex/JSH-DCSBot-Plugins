@@ -596,6 +596,31 @@ async def main():
             WHERE player_ucid = 'quiet';""")
     check(await p11.announce_new() == 1 and len(sent) == 1, 'a renewed qualification is announced again')
 
+    print('\n12. manual_rewards: credits for an award granted by hand')
+    fresh_db()
+    pilot('curse', 'Curse'); pilot('joker', 'Joker')
+    psql("""INSERT INTO logbook_awards (id, name) VALUES (40, 'Legion of Merit');
+            INSERT INTO logbook_pilot_awards (player_ucid, award_id, granted_by, granted_at)
+            VALUES ('curse', 40, 'joker', (NOW() AT TIME ZONE 'utc') - INTERVAL '30 days');""")
+    cfg = config(); cfg['manual_rewards'] = {'legion of merit': 2000}
+    p12 = make_plugin(cfg)
+    await p12.scan()
+    check(credits('curse') == 0, f"a grant older than the look-back is not paid (got {credits('curse')})")
+    psql("""INSERT INTO logbook_pilot_awards (player_ucid, award_id, granted_by, granted_at)
+            VALUES ('curse', 40, 'joker', NOW() AT TIME ZONE 'utc'),
+                   ('curse', 14, 'joker', NOW() AT TIME ZONE 'utc');""")
+    await p12.scan()
+    check(credits('curse') == 2000, f"Legion of Merit granted by hand pays 2000; an unlisted award pays nothing (got {credits('curse')})")
+    await p12.scan(); await p12.announce_new()
+    check(credits('curse') == 2000, f"paid once (got {credits('curse')})")
+    psql("DELETE FROM logbook_pilot_awards WHERE award_id = 40 AND granted_at > (NOW() AT TIME ZONE 'utc') - INTERVAL '1 day';")
+    await p12.scan()
+    check(credits('curse') == 0, f"/award revoke takes the credits back (got {credits('curse')})")
+    psql("""INSERT INTO logbook_pilot_awards (player_ucid, award_id, granted_by, granted_at)
+            VALUES ('curse', 40, 'joker', NOW() AT TIME ZONE 'utc');""")
+    await p12.scan()
+    check(credits('curse') == 2000, f"granted again after a revoke: paid again (got {credits('curse')})")
+
     print()
     print(f'{len(fails)} failure(s)' if fails else 'all AwardAutomation end-to-end checks passed')
     psql(f'DROP DATABASE IF EXISTS {DB};', DSN)

@@ -323,6 +323,23 @@ everything already in the Logbook is recorded silently, and anything older than
 jsh_ranks' `/rankup-ping off` get the card without the ping. `notify_pilot`
 controls the DM separately.
 
+## Credits for awards granted by hand (1.15)
+
+AwardAutomation's rules pay their own medals. An award granted any other way
+(an admin's `/award grant`, jsh_awards…) pays nothing unless it is listed:
+
+```yaml
+manual_rewards:
+  Legion of Merit: 2000     # award name, any case, or its Logbook ID
+```
+
+Within a minute of the grant the pilot is paid once, into `campaign_id`'s
+credits (capped by CreditSystem's `max_points`), logged in `credits_log` and
+the audit channel. It goes through the automation ledger, so `/award revoke`
+takes the credits back and the announcement card shows them. Grants older
+than `announce.lookback_hours` (72 h) when first seen are not paid, so turning
+this on never pays historical awards.
+
 ## Revoking an automatic award (1.10)
 
 Logbook's `/award revoke` deletes the award; on its next scan (within

@@ -20,6 +20,10 @@ DEFAULT:
   # Change to true before the first start if existing holders should be rewarded.
   bootstrap_existing: false
 
+  # Credits for awards granted by hand (/award grant) or by other plugins,
+  # keyed by Logbook award name or ID. Revoking the award takes them back.
+  # manual_rewards:
+  #   Legion of Merit: 2000
   notify_pilot: true
   # Optional Discord channel ID for public award announcements.
   # notify_channel: 123456789012345678

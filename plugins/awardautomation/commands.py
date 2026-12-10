@@ -193,6 +193,11 @@ class AwardAutomation(Plugin):
         On the first run, and for anything older than `lookback_hours`, rows
         are recorded without a post.
         """
+        try:
+            async with self._scan_lock:
+                await self.pay_manual()
+        except Exception:
+            self.log.exception("AwardAutomation could not pay manually granted awards.")
         channel_id = self.announce_channel_id()
         channel = self.bot.get_channel(channel_id) if channel_id else None
         if not channel or not hasattr(channel, 'send'):
@@ -1805,12 +1810,105 @@ class AwardAutomation(Plugin):
             await self._sync_online_credits(player_ucid)
         return reversed_count
 
+    def manual_rewards(self) -> dict[str, int]:
+        """`manual_rewards`: Logbook award name (any case) or ID -> credits."""
+        out = {}
+        for key, value in (self.get_config().get('manual_rewards') or {}).items():
+            try:
+                if int(value) > 0:
+                    out[str(key).strip().lower()] = int(value)
+            except (TypeError, ValueError):
+                self.log.warning("AwardAutomation manual_rewards[%r] is not a number; ignored.", key)
+        return out
+
+    async def pay_manual(self, now: datetime | None = None) -> int:
+        """
+        Pay `manual_rewards` for awards granted outside this plugin's rules
+        (an admin's /award grant, jsh_awards, ...). Each Logbook row is paid
+        once, through the same ledger as automatic awards, so `/award revoke`
+        takes the credits back. Rows older than `announce.lookback_hours` when
+        first seen are not paid, so turning this on pays nothing historical.
+        """
+        rewards = self.manual_rewards()
+        if not rewards:
+            return 0
+        now = now or datetime.now(timezone.utc)
+        lookback = float(self.announce_cfg().get('lookback_hours', 72))
+        paid: list[str] = []
+        async with self.apool.connection() as conn:
+            async with conn.cursor(row_factory=dict_row) as cursor:
+                campaign = await self._active_campaign(cursor)
+                if not campaign:
+                    return 0
+                await cursor.execute("""
+                    SELECT pa.player_ucid, pa.award_id, pa.granted_at, a.name
+                    FROM logbook_pilot_awards pa
+                    JOIN logbook_awards a ON a.id = pa.award_id
+                    JOIN players p ON p.ucid = pa.player_ucid
+                    WHERE pa.granted_at >= (NOW() AT TIME ZONE 'utc') - make_interval(secs => %s)
+                      AND NOT EXISTS (SELECT 1 FROM awardautomation_ledger l
+                                      WHERE l.player_ucid = pa.player_ucid AND l.award_id = pa.award_id
+                                        AND l.award_granted_at = pa.granted_at)
+                    ORDER BY pa.granted_at
+                """, (lookback * 3600,))
+                for row in await cursor.fetchall():
+                    reward = rewards.get(row['name'].strip().lower(), rewards.get(str(row['award_id'])))
+                    if not reward:
+                        continue
+                    ucid, rule_key = row['player_ucid'], f"manual:{row['award_id']}"
+                    await cursor.execute("""
+                        SELECT COALESCE(MAX(cycle_number), 0) + 1 AS n FROM awardautomation_ledger
+                        WHERE player_ucid = %s AND rule_key = %s
+                    """, (ucid, rule_key))
+                    cycle = (await cursor.fetchone())['n']
+                    await cursor.execute("""
+                        INSERT INTO credits (campaign_id, player_ucid, points) VALUES (%s, %s, 0)
+                        ON CONFLICT (campaign_id, player_ucid) DO NOTHING
+                    """, (campaign['id'], ucid))
+                    await cursor.execute("""
+                        SELECT points FROM credits WHERE campaign_id = %s AND player_ucid = %s FOR UPDATE
+                    """, (campaign['id'], ucid))
+                    old = int((await cursor.fetchone())['points'])
+                    cap = self._credit_cap()
+                    new = old + reward if cap is None else min(old + reward, cap)
+                    await cursor.execute("""
+                        INSERT INTO awardautomation_ledger
+                            (player_ucid, rule_key, cycle_number, award_id, campaign_id,
+                             configured_credit_reward, credited_amount, old_credits, new_credits,
+                             award_granted_at)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (player_ucid, rule_key, cycle_number) DO NOTHING
+                        RETURNING id
+                    """, (ucid, rule_key, cycle, row['award_id'], campaign['id'], reward,
+                          max(0, new - old), old, new, row['granted_at']))
+                    if not await cursor.fetchone():
+                        continue
+                    await cursor.execute("""
+                        UPDATE credits SET points = %s WHERE campaign_id = %s AND player_ucid = %s
+                    """, (new, campaign['id'], ucid))
+                    await cursor.execute("""
+                        INSERT INTO credits_log (campaign_id, event, player_ucid, old_points, new_points, remark)
+                        VALUES (%s, 'award', %s, %s, %s, %s)
+                    """, (campaign['id'], ucid, old, new, f"Award reward: {row['name']}"))
+                    paid.append(ucid)
+                    message = f"{row['name']} granted to {ucid}: {new - old:,} campaign credits paid."
+                    self.log.info(message)
+                    await self.bot.audit(message)
+        for ucid in set(paid):
+            await self._sync_online_credits(ucid)
+        return len(paid)
+
     async def scan(self, ucid: str | None = None) -> list[ProcessResult]:
         async with self._scan_lock:
             try:
                 await self.reverse_revoked(ucid)
             except Exception:
                 self.log.exception("AwardAutomation could not check for revoked awards.")
+            if ucid is None:
+                try:
+                    await self.pay_manual()
+                except Exception:
+                    self.log.exception("AwardAutomation could not pay manually granted awards.")
             try:
                 ucids = [ucid] if ucid else await self._candidate_ucids()
             except Exception:

@@ -41,8 +41,10 @@ def lit(v):
         if not v:
             return "'{}'"
         return 'ARRAY[' + ','.join(lit(x) for x in v) + ']'
-    if hasattr(v, 'obj'):                      # psycopg Jsonb wrapper
-        return lit(json.dumps(v.obj)) + '::jsonb'
+    if hasattr(v, 'obj'):                      # psycopg Json / Jsonb wrapper
+        # As psycopg sends them: Json is `json`, which has no || with jsonb.
+        cast = '::jsonb' if type(v).__name__ == 'Jsonb' else '::json'
+        return lit(json.dumps(v.obj)) + cast
     return "'" + str(v).replace("'", "''") + "'"
 
 

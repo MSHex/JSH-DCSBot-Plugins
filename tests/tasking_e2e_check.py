@@ -275,7 +275,10 @@ def install_stubs():
     class Json:
         def __init__(self, obj):
             self.obj = obj
-    pjson.Json = Json
+
+    class Jsonb(Json):
+        pass
+    pjson.Json, pjson.Jsonb = Json, Jsonb
     services = types.ModuleType('services')
     bot = types.ModuleType('services.bot')
     bot.DCSServerBot = object

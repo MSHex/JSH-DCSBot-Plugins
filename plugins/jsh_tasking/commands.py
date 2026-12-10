@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from discord import app_commands
 from discord.ext import tasks
 from psycopg.rows import dict_row
-from psycopg.types.json import Json
+from psycopg.types.json import Json, Jsonb
 from services.bot import DCSServerBot
 from typing import Literal, Optional
 
@@ -187,7 +187,7 @@ class Tasking(Plugin):
         async with self.apool.connection() as conn:
             await conn.execute("UPDATE jsh_tasking_state SET body = body || %(c)s, updated_by = %(u)s, "
                                "updated_at = now() AT TIME ZONE 'utc' WHERE event = %(e)s",
-                               {'c': Json(changes), 'u': user_id, 'e': event})
+                               {'c': Jsonb(changes), 'u': user_id, 'e': event})
 
     async def pilots(self, week, event: str) -> tuple[list[model.Pilot], dict[str, int]]:
         async with self.apool.connection() as conn:
@@ -608,7 +608,7 @@ class Tasking(Plugin):
             return
         async with self.apool.connection() as conn:
             await conn.execute("UPDATE jsh_tasking_state SET markers = (markers - 'tentative') || %(m)s",
-                               {'m': Json({kind: value.strip()[:64]})})
+                               {'m': Jsonb({kind: value.strip()[:64]})})
         for ev in self.events():
             await self.refresh(ev['key'])
         await interaction.followup.send(f"{kind} marker is now {value}.", ephemeral=True)

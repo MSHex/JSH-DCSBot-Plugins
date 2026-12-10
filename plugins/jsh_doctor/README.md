@@ -17,6 +17,12 @@ list the checks that passed.
 | Database | No sessions with `hop_off` before `hop_on`. These break `/pilot status` and AwardAutomation, and `/statfix run` repairs them. |
 | Database | Sessions open for over a day, which the bot would later credit up to the mission's end |
 | Database | `jsh_cq`'s logbook qualifications don't also carry logbook requirements |
+| AwardAutomation | Every name in `hardcore.servers` and in each `scope: server` rule's `servers` leads to a server: a server name, an instance the bot has seen, or one AwardAutomation remembers. An unknown name fails (nothing from it counts); an instance never seen running warns. |
+| Tasking | `discord_event` is the event, not one **occurrence** of it (the last number in the event link, which is never found) |
+| Tasking | No post still offers an aircraft or tasking the yaml no longer lists (it would escape `capabilities`) |
+| Tasking | Every `capabilities` entry names a listed aircraft and listed taskings; a misspelt one does nothing |
+
+The AwardAutomation and Tasking checks run only when that plugin's yaml exists.
 
 Foothold files are checked on **every node**. An instance on the agent is
 read through the bot's own node API (`list_directory` and `read_file` over the

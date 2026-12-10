@@ -151,6 +151,46 @@ class Doctor(Plugin):
                 with_requirements = [r[0] for r in await cursor.fetchall()]
         return checks.database(int(reversed_), int(stale), with_requirements)
 
+    async def _table(self, conn, name: str) -> bool:
+        return (await (await conn.execute("SELECT to_regclass(%s) IS NOT NULL", (name,))).fetchone())[0]
+
+    async def check_awards(self) -> list[Finding]:
+        config = self._yaml(os.path.join(self.node.config_dir, 'plugins', 'awardautomation.yaml'))
+        if config is None:
+            return []
+        selectors = checks.award_selectors(config)
+        if not selectors:
+            return []
+        async with self.apool.connection() as conn:
+            servers = {r[0] for r in await (await conn.execute("SELECT server_name FROM servers")).fetchall()}
+            instances = {}
+            if await self._table(conn, 'instances'):
+                instances = {r[0]: r[1] for r in await (await conn.execute(
+                    "SELECT instance, server_name FROM instances WHERE server_name IS NOT NULL")).fetchall()}
+            remembered = {}
+            if await self._table(conn, 'awardautomation_selectors'):
+                remembered = {r[0]: r[1] for r in await (await conn.execute(
+                    "SELECT selector, server_name FROM awardautomation_selectors")).fetchall()}
+        # The running bot knows instances on every node whose DCS is up.
+        for server in self.bus.servers.values():
+            instance = getattr(getattr(server, 'instance', None), 'name', None)
+            if instance:
+                instances.setdefault(instance, server.name)
+        configured = set().union(*checks.instances_by_node(
+            self._yaml(os.path.join(self.node.config_dir, 'nodes.yaml')) or {}).values() or [set()])
+        return checks.award_servers(selectors, servers, instances, remembered, configured)
+
+    async def check_tasking(self) -> list[Finding]:
+        config = self._yaml(os.path.join(self.node.config_dir, 'plugins', 'jsh_tasking.yaml'))
+        if config is None:
+            return []
+        posts = {}
+        async with self.apool.connection() as conn:
+            if await self._table(conn, 'jsh_tasking_state'):
+                cursor = await conn.execute("SELECT event, body FROM jsh_tasking_state")
+                posts = {r[0]: r[1] for r in await cursor.fetchall()}
+        return checks.tasking(config, posts)
+
     async def run(self) -> list[Finding]:
         findings: list[Finding] = []
         for step in (self.check_config, self.check_discord):
@@ -168,6 +208,12 @@ class Doctor(Plugin):
             findings += await self.check_database()
         except Exception as ex:
             findings.append(Finding(checks.WARN, 'database', f"Check failed: {ex}"))
+        for step, area in ((self.check_awards, 'awards'), (self.check_tasking, 'tasking')):
+            try:
+                findings += await step()
+            except Exception as ex:
+                self.log.exception(f"JSH Doctor: {step.__name__} failed: {ex}")
+                findings.append(Finding(checks.WARN, area, f"Check failed: {ex}"))
         return findings
 
     # -------------------------------------------------------------- commands
@@ -188,11 +234,11 @@ class Doctor(Plugin):
             colour=(discord.Colour.red() if any(f.level == checks.FAIL for f in findings)
                     else discord.Colour.orange() if any(f.level == checks.WARN for f in findings)
                     else discord.Colour.green()))
-        for area in ('config', 'foothold', 'discord', 'database'):
+        for area in ('config', 'foothold', 'discord', 'database', 'awards', 'tasking'):
             lines = [f.line() for f in shown if f.area == area]
             if lines:
                 text = '\n'.join(lines)
-                embed.add_field(name=area.capitalize(),
+                embed.add_field(name={'awards': 'AwardAutomation'}.get(area, area.capitalize()),
                                 value=text if len(text) <= 1024 else text[:1000] + '\n…',
                                 inline=False)
         await interaction.followup.send(embed=embed, ephemeral=True)

@@ -20,3 +20,11 @@ def test_odd_inputs():
 
 def test_spacer_survives_discord_trimming():
     assert SPACER.endswith('​') and SPACER.startswith('\n')
+
+
+def test_airframe_names():
+    from plugins.rankstatus.ranks import airframe_name
+    assert airframe_name('F-16C_50') == 'F-16C'
+    assert airframe_name('FA-18C_hornet') == 'F/A-18C'
+    assert airframe_name('C-130J-30') == 'C-130J'
+    assert airframe_name('Some_Mod_Jet') == 'Some_Mod_Jet'      # unknown: as DCS names it

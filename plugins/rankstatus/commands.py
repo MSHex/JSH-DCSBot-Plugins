@@ -12,6 +12,7 @@ from services.bot import DCSServerBot
 from typing import Optional
 
 from .ranks import (
+    airframe_name,
     calculate_kd_ratio,
     calculate_matching_credit_loss,
     format_decimal,
@@ -410,6 +411,7 @@ class RankStatus(Plugin):
                        else _('🏆 Maximum campaign rank achieved.')),
                 inline=False)
 
+        combat_row = {_('⚔️ Combat Record'), _('🛩️ Preferred Airframes'), _('🛡️ Pilot Profile')}
         kills = int(combat['kills'])
         deaths = int(combat['deaths'])
         kd_ratio = calculate_kd_ratio(kills, deaths)
@@ -428,7 +430,7 @@ class RankStatus(Plugin):
         aircraft = combat['top_aircraft']
         if aircraft:
             aircraft_value = '\n'.join(
-                f"{index}. **{row['slot']}** — {format_playtime(int(row['playtime']) / 3600.0)}"
+                f"{index}. **{airframe_name(row['slot'])}** — {format_playtime(int(row['playtime']) / 3600.0)}"
                 for index, row in enumerate(aircraft, start=1)
             )
         else:
@@ -489,8 +491,12 @@ class RankStatus(Plugin):
             embed.add_field(name=_('🏅 Awards'), value=_('No awards earned yet.'), inline=False)
 
         # A blank line under every section but the last, so each category
-        # stands apart (inline rows take their tallest field's height).
+        # stands apart. Not under the Combat / Airframes / Profile row:
+        # Discord already leaves room after a row of tall inline fields, and
+        # a blank line there doubled the gap.
         for index, item in enumerate(embed.fields[:-1]):
+            if item.name in combat_row:
+                continue
             if len(item.value) + len(SPACER) <= 1024:
                 embed.set_field_at(index, name=item.name, value=item.value + SPACER, inline=item.inline)
 

@@ -167,16 +167,18 @@ to keep the radio clear:
 | Logistics | Herky, Reach, Ascot, Boxcar, Cargo, Heavy, Atlas, Kong, Wombat, Summit, Outlaw, Mover |
 | CSAR | Jolly, Pedro, Sandy, King, Dustoff, Fever, Hover, Tarzan, Angel, Crown, Dusty |
 | Attack helicopters | Apache, Gunslinger, Palehorse, Mongoose, Crazyhorse, Blackhawk, Commando, Airwolf |
-| GCI / AWACS (support) | Focus, Darkstar, Chalice, Disco, Bandsaw, Sentry, Goliath, Showtime |
+| GCI / AWACS (support) | Chalice, Disco, Bandsaw, Sentry, Goliath, Showtime, Baron, Scout, Checkmate, Backstop |
 
 **Screened out** of every pool:
 
 - **Brevity words**, which would be mistaken for a call on SRS: Joker, Bingo,
   Buster, Magnum, Rifle, Pickle, Winchester, Splash, Fox, Bogey, Bandit.
 - **JSH's own squadron names**: Dagger, Dragon, Rhino, Horus, Spooky.
-- **Callsigns the in-game AI uses**, so a player is never mistaken for it on
-  the radio: AWACS Overlord, Magic, Wizard. Tankers are AI, not players, so
-  there is no tanker pool.
+- **AI AWACS callsigns**: Overlord, Magic, Wizard, Focus, Darkstar. JSH's
+  AWACS are AI, so a player GCI must never share their names on the radio.
+  Tankers are AI, not players, so there is no tanker pool. Other DCS
+  callsigns (Viper, Hawg, …) stay: there are no blue AI flights for CAP,
+  SEAD, CAS and the like.
 - **Crude ones** (some real callsigns are).
 
 Taken callsigns get the next number (`Weasel 1`, `Weasel 2`, …), so a pool of

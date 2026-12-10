@@ -199,6 +199,11 @@ schema;element_schema:
           nullable: false
           desc: Small text at the bottom of the card. Omit for none.
           example: "Fly safe, come home."
+        ping_hint:
+          type: bool
+          nullable: false
+          desc: "Add \"Don't want the ping? /rankup-ping off\" under every rank-up (default true)."
+          example: "true"
     officer_roles:
       type: map
       nullable: false

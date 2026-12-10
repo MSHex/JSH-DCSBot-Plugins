@@ -68,6 +68,15 @@ def promotion(earned: list, before: Iterable[str],
 DEFAULT_TITLE = 'Promoted to {rank} · {new_code}'
 DEFAULT_DESCRIPTION = '{mention} reached **{new_code}**.'
 
+#: Under every rank-up unless `ping_hint: false`.
+PING_HINT = "Don't want the ping? /rankup-ping off"
+
+
+def footer_text(configured: Optional[str], hint: bool) -> Optional[str]:
+    """The configured footer, then the ping hint on its own line."""
+    lines = [x for x in (configured, PING_HINT if hint else None) if x]
+    return '\n'.join(lines)[:2048] if lines else None
+
 
 def bare_name(rank: str) -> str:
     """'Private First Class (E-3)' -> 'Private First Class'."""
@@ -108,7 +117,8 @@ def embed_parts(settings: dict, **fields) -> dict:
     return {
         'title': fmt(settings.get('title'), DEFAULT_TITLE)[:256],
         'description': fmt(settings.get('description'), DEFAULT_DESCRIPTION)[:4096],
-        'footer': fmt(settings.get('footer'), '')[:2048] if settings.get('footer') else None,
+        'footer': footer_text(fmt(settings.get('footer'), '') if settings.get('footer') else None,
+                              settings.get('ping_hint', True)),
         'insignia': per_rank(settings.get('insignia'), fields['new_rank']),
     }
 

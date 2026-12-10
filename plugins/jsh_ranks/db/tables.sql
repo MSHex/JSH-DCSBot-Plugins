@@ -35,3 +35,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_jsh_rank_grants_ucid
     ON jsh_rank_grants (ucid) WHERE ucid IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_jsh_rank_grants_discord
     ON jsh_rank_grants (discord_id) WHERE discord_id IS NOT NULL;
+
+-- Pilots who asked not to be pinged by their rank-up announcement
+-- (/rankup-ping off). The announcement is still posted.
+CREATE TABLE IF NOT EXISTS jsh_ranks_ping_off (
+    discord_id BIGINT PRIMARY KEY,
+    set_at TIMESTAMP NOT NULL DEFAULT (timezone('utc'::text, now()))
+);

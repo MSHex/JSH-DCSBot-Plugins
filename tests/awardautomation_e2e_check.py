@@ -191,6 +191,7 @@ def make_plugin(config, hardcore_loaded=False):
     p.log = Log()
     p._scan_lock = asyncio.Lock()
     p._hardcore_error_logged = False
+    p._selector_warned = set()
     p.get_config = lambda server=None, plugin_name=None: ({} if plugin_name else config)
     return p
 
@@ -430,6 +431,30 @@ async def main():
     live_bot = {'JSH Dedicated Campaign': 'Campaign NA', 'Foothold Alpha': 'Foothold'}
     two8 = config(); two8['hardcore'] = {'servers': ['JSH Dedicated Campaign', 'Foothold Alpha']}
     await scenario('8. instance missing from the instances table', s8, two8, e8, hardcore=True, live_instances=live_bot)
+
+    # 12. The agent's DCS is stopped: its instance is in neither the instances
+    # table nor the running bot. The name it last resolved to still counts.
+    p12, _ = await scenario('12a. instance known to the running bot', s8, two8,
+                            lambda p, r: None, hardcore=True, live_instances=live_bot)
+    psql("DELETE FROM logbook_pilot_awards; DELETE FROM awardautomation_state; DELETE FROM awardautomation_ledger;")
+    p12.bot.servers.clear()                           # both servers stopped
+    p12._hardcore_error_logged = False
+    await p12.scan()
+    errors = [l for l in p12.log.lines if l[0] in ('error', 'exception')]
+    check('28' in awards('hc') and not errors,
+          f"12b. stopped servers still resolve from the last time they ran (got {awards('hc')}, {errors[:1]})")
+
+    def e12c(p, r):
+        warned = [l[1] for l in p.log.lines if l[0] == 'warning' and 'Nowhere Server' in l[1]]
+        errors = [l for l in p.log.lines if l[0] in ('error', 'exception')]
+        check(not errors and len(warned) == 1, f"12c. an unknown server is skipped with one warning, not an error ({warned}, {errors[:1]})")
+    three = config(); three['hardcore'] = {'servers': ['JSH Dedicated Campaign', 'Foothold Alpha', 'Nowhere Server']}
+    p12c, _ = await scenario('12c. one of three hardcore servers unknown', s6, three, e12c, hardcore=True)
+    await p12c.scan()
+    check(len([l for l in p12c.log.lines if l[0] == 'warning' and 'Nowhere Server' in l[1]]) == 1, "12c. warned once only")
+    p12d = make_plugin(three, True)
+    await p12d.scan()
+    check('28' in awards('hc'), f"12c. the two known servers still count (got {awards('hc')})")
 
     # 9. repeat: true / false per rule.
     def s9():

@@ -268,7 +268,8 @@ async def main():
     it = interaction(fred)
     await make().status(it, None)
     check(card(it).field('🕓 Last on our servers') == 'Never seen on our servers.'
-          and card(it).field('🎓 Qualifications') is None, "no last_seen yet; no qualifications: no section")
+          and card(it).field('🎓 Qualifications (0)') is not None,
+          "no last_seen yet; no qualifications: the section still shows, as (0)")
 
     print()
     print(f'{len(fails)} failure(s)' if fails else 'all rankstatus status checks passed')

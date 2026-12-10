@@ -1,0 +1,22 @@
+from plugins.rankstatus.ranks import progress_bar, SPACER
+
+
+def test_bar_fills_with_progress():
+    assert progress_bar(0, 24000) == '▱▱▱▱▱▱▱▱▱▱ 0%'
+    assert progress_bar(16248, 24000) == '▰▰▰▰▰▰▱▱▱▱ 67%'      # Ajax: Major, 16,248 / 24,000
+    assert progress_bar(402.2, 768) == '▰▰▰▰▰▱▱▱▱▱ 52%'       # 402h 12m / 768h
+
+
+def test_full_only_when_met():
+    assert progress_bar(23990, 24000) == '▰▰▰▰▰▰▰▰▰▱ 99%'
+    assert progress_bar(24000, 24000) == '▰▰▰▰▰▰▰▰▰▰ 100%'
+    assert progress_bar(30000, 24000) == '▰▰▰▰▰▰▰▰▰▰ 100%'    # never overflows
+
+
+def test_odd_inputs():
+    assert progress_bar(-5, 100).startswith('▱' * 10)
+    assert progress_bar(5, 0) == '▰' * 10 + ' 100%'
+
+
+def test_spacer_survives_discord_trimming():
+    assert SPACER.endswith('​') and SPACER.startswith('\n')

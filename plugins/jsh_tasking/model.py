@@ -297,12 +297,41 @@ def draw_callsign(pool: list[str], used: Iterable[tuple[str, int]],
     return name, next_number(name, used)
 
 
+#: The last word of a module name that makes it one crew position of a
+#: multicrew aircraft: "AH-64D CPG" is the CPG seat of the AH-64D.
+CREW_WORDS = {'pilot', 'cpg', 'rio', 'wso', 'gunner', 'operator', 'navigator', 'nav', 'copilot', 'co-pilot'}
+
+
+def crew_of(module: str, multicrew: Optional[dict] = None) -> tuple[str, str]:
+    """(aircraft, crew position) for a module: ('AH-64D', 'CPG') for
+    'AH-64D CPG', ('F-16C', '') for a single-seater. The yaml's `multicrew`
+    ({aircraft: [modules]}) wins; otherwise a trailing crew word is recognised."""
+    for base, modules in (multicrew or {}).items():
+        if module in (modules or []):
+            position = module[len(base):].strip() if module.startswith(str(base)) else ''
+            return str(base), position or module
+    head, _, last = module.rpartition(' ')
+    if head and last.casefold() in CREW_WORDS:
+        return head, last
+    return module, ''
+
+
+def crew_positions(base: str, t: 'Tasking', multicrew: Optional[dict] = None) -> list[str]:
+    """Every crew position the event offers for an aircraft, in its order."""
+    return [crew_of(m, multicrew)[1] for m in t.aircraft
+            if crew_of(m, multicrew)[0] == base and crew_of(m, multicrew)[1]]
+
+
 @dataclass
 class Seat:
+    """One pilot in a flight. `seat` is the aircraft's place (1-4); a
+    multicrew aircraft's crew share one seat, each in their own `position`."""
     seat: int
     discord_id: int
     name: str
-    aircraft: str
+    aircraft: str                       # the module signed up with, e.g. "AH-64D CPG"
+    position: str = ''                  # "" for a single-seater
+    closed: bool = False                # a pilot who flies without a human back-seater
 
 
 @dataclass
@@ -314,19 +343,37 @@ class Flight:
     number: int
     similar: bool
     seats: list[Seat] = field(default_factory=list)
+    multicrew: Optional[dict] = None
+    radio: str = ''                     # intraflight frequency or channel, set by the lead
+
+    def type_of(self, s: Seat) -> str:
+        return crew_of(s.aircraft, self.multicrew)[0]
+
+    @property
+    def slots(self) -> dict[int, list[Seat]]:
+        """Aircraft seat -> its crew. A flight is full at four aircraft, not
+        four pilots: two crewed AH-64Ds take two seats."""
+        out: dict[int, list[Seat]] = {}
+        for s in sorted(self.seats, key=lambda s: s.seat):
+            out.setdefault(s.seat, []).append(s)
+        return out
 
     @property
     def lead(self) -> Optional[Seat]:
-        return next((s for s in sorted(self.seats, key=lambda s: s.seat)), None)
+        """The flight lead: in the first aircraft, its pilot if it has one."""
+        if not self.slots:
+            return None
+        crew = self.slots[min(self.slots)]
+        return next((s for s in crew if s.position.casefold() == 'pilot'), crew[0])
 
     @property
     def aircraft(self) -> Optional[str]:
         """The type a Similar flight takes: its lead's."""
-        return self.lead.aircraft if self.lead else None
+        return self.type_of(self.lead) if self.lead else None
 
     @property
     def open(self) -> int:
-        return MAX_SEATS - len(self.seats)
+        return MAX_SEATS - len(self.slots)
 
     @property
     def roles(self) -> list[str]:
@@ -341,25 +388,82 @@ class Flight:
         return ' · '.join(x for x in (f"{self.callsign} {self.number}", '/'.join(self.roles), kind) if x)
 
 
+#: The longest radio entry the lead may type: "251.000 MHz CH 126".
+RADIO_MAX = 20
+RADIO_MHZ = (30.0, 400.0)
+RADIO_CHANNELS = (1, 126)
+
+
+def parse_radio(text: str) -> str:
+    """
+    A flight's intraflight radio, tidied to '251.000 MHz', 'CH 12', or both
+    ('251.000 MHz · CH 12'). A frequency is 30-400 MHz with up to three
+    decimals; a channel is 1-126. A decimal point or 'MHz' marks a frequency,
+    'CH' a channel; a bare whole number is a channel up to 126 and a
+    frequency above. '' clears it. Raises ValueError for anything else.
+    """
+    import re
+    raw = (text or '').strip()
+    if not raw:
+        return ''
+    if len(raw) > RADIO_MAX:
+        raise ValueError(f"at most {RADIO_MAX} characters, like 251.000 MHz, CH 12, or 251.000 MHz CH 12")
+    hint = "a frequency like 251.000 MHz (30–400), a channel like CH 12 (1–126), or both"
+    mhz, channel = None, None
+    rest = re.sub(r'(\d),(\d)', r'\1.\2', raw)          # 251,5 is a decimal comma
+    m = re.search(r'(?i)\b(?:ch(?:an(?:nel)?)?\s*(\d{1,3})|(\d{1,3})\s*ch)\b', rest)
+    if m:
+        channel = int(m.group(1) or m.group(2))
+        rest = (rest[:m.start()] + ' ' + rest[m.end():])
+    rest = re.sub(r'[\s/·,|-]+', ' ', rest).strip()
+    if rest:
+        f = re.fullmatch(r'(?i)(\d{1,3})(?:\.(\d{1,3}))?\s*(mhz)?', rest)
+        if not f:
+            raise ValueError(hint)
+        whole, frac, unit = int(f.group(1)), f.group(2), f.group(3)
+        if frac is None and not unit and channel is None and whole <= RADIO_CHANNELS[1]:
+            channel = whole                       # a bare number up to 126: a channel
+        else:
+            value = whole + int((frac or '0').ljust(3, '0')) / 1000
+            if not RADIO_MHZ[0] <= value <= RADIO_MHZ[1]:
+                raise ValueError(f"a frequency between {RADIO_MHZ[0]:.3f} and {RADIO_MHZ[1]:.3f} MHz")
+            mhz = f"{whole}.{(frac or '').ljust(3, '0')} MHz"
+    if channel is not None and not RADIO_CHANNELS[0] <= channel <= RADIO_CHANNELS[1]:
+        raise ValueError(f"a channel between {RADIO_CHANNELS[0]} and {RADIO_CHANNELS[1]}")
+    return ' · '.join(x for x in (mhz, f"CH {channel}" if channel is not None else None) if x)
+
+
 def joinable_aircraft(flight: Flight, mine: Iterable[str], t: Tasking,
-                      capabilities: Optional[dict]) -> list[str]:
-    """Which of a pilot's aircraft may take a seat: in a Similar flight only
-    the lead's type, and in any flight an aircraft that can fly at least one
-    of its taskings."""
+                      capabilities: Optional[dict], multicrew: Optional[dict] = None) -> list[str]:
+    """Which of a pilot's aircraft may take a place: in a Similar flight only
+    the lead's type, an aircraft that can fly at least one of its taskings,
+    and room for it -- a free seat, or a crew position free in an aircraft of
+    its type already in the flight."""
     out = []
-    for aircraft in mine:
-        if flight.similar and flight.aircraft and aircraft != flight.aircraft:
+    for module in mine:
+        base, _ = crew_of(module, multicrew)
+        if flight.similar and flight.aircraft and base != flight.aircraft:
             continue
-        if set(taskings_for(aircraft, t, capabilities)) & set(flight.taskings):
-            out.append(aircraft)
+        if not set(taskings_for(module, t, capabilities)) & set(flight.taskings):
+            continue
+        if seat_for(flight, module, multicrew) is not None:
+            out.append(module)
     return out
 
 
-def seat_for(flight: Flight, aircraft: str) -> Optional[int]:
-    """The free seat to give an aircraft: one type per element where possible
-    (1-1/1-2, 1-3/1-4), so in a mixed four-ship each element lead flies the
-    same jet as its wingman. None when the flight is full."""
-    taken = {s.seat: s.aircraft for s in flight.seats}
+def seat_for(flight: Flight, module: str, multicrew: Optional[dict] = None) -> Optional[int]:
+    """Where a module goes. A crew position joins the first aircraft of its
+    type that lacks it (the back seat of the lead's AH-64D before a second
+    AH-64D). Otherwise the free seat that keeps one type per element where
+    possible (1-1/1-2, 1-3/1-4). None when there's no room."""
+    base, position = crew_of(module, multicrew)
+    slots = flight.slots
+    if position:
+        for n, crew in slots.items():
+            if (flight.type_of(crew[0]) == base and position not in {c.position for c in crew}
+                    and not any(c.closed for c in crew)):
+                return n
+    taken = {n: flight.type_of(crew[0]) for n, crew in slots.items()}
     free = [n for n in range(1, MAX_SEATS + 1) if n not in taken]
     if not free:
         return None
@@ -368,19 +472,37 @@ def seat_for(flight: Flight, aircraft: str) -> Optional[int]:
         partner = n + 1 if n % 2 else n - 1
         if partner not in taken:
             return 1, n                          # an empty element
-        return (0 if taken[partner] == aircraft else 2), n
+        return (0 if taken[partner] == base else 2), n
     return min(free, key=score)
 
 
 def flight_text(f: Flight, t: Tasking, capabilities: Optional[dict], markers: dict) -> str:
-    """One flight's seats: '1-1 ★ Red — F-16C', the part a seat flies when it
-    can't fly them all ('— JF-17 [CAP]'), then the open seats."""
-    lines = []
-    for s in sorted(f.seats, key=lambda s: s.seat):
-        text = f"{f.number}-{s.seat} " + (f"{markers['winglead']} " if s.seat == 1 else '') + s.name
+    """One flight, an aircraft per line: '1-1 ★ Red — F-16C'; a crewed
+    aircraft as '1-1 ★ Curse (Pilot) · Fred (CPG) — AH-64D', with a crew
+    position nobody has taken shown open; the part an aircraft flies when it
+    can't fly them all ('— JF-17 [CAP]'); then the open seats."""
+    lines = [f"Radio: **{f.radio}**"] if f.radio else []
+    lead = f.lead
+    for n, crew in f.slots.items():
+        base = f.type_of(crew[0])
+        order = crew_positions(base, t, f.multicrew)
+        crew = sorted(crew, key=lambda c: order.index(c.position) if c.position in order else len(order))
+        names = []
+        for c in crew:
+            names.append((f"{markers['winglead']} " if c is lead else '') + c.name
+                         + (f" ({c.position})" if c.position else ''))
+        missing = [p for p in crew_positions(base, t, f.multicrew) if p not in {c.position for c in crew}]
+        if any(c.closed for c in crew):
+            names.append('*crew closed*')
+        elif crew[0].position:
+            names += [f"*{p} open*" for p in missing]
+        text = f"{f.number}-{n} " + ' · '.join(names)
         if not f.similar:
-            text += f" — {s.aircraft}"
-        able = [x for x in f.roles if x in taskings_for(s.aircraft, t, capabilities)]
+            text += f" — {base}"
+        flown = set()
+        for c in crew:
+            flown |= set(taskings_for(c.aircraft, t, capabilities))
+        able = [x for x in f.roles if x in flown]
         if able and len(able) < len(f.roles):
             text += f" [{'/'.join(able)}]"
         lines.append(text)
@@ -392,18 +514,21 @@ def flight_text(f: Flight, t: Tasking, capabilities: Optional[dict], markers: di
 def flight_line(f: Flight, markers: dict) -> str:
     """The compact form, when the post runs out of fields."""
     lead = f.lead.name if f.lead else '—'
-    return f"**{f.title()}** · {markers['winglead']} {lead} · {len(f.seats)}/{MAX_SEATS}"
+    return (f"**{f.title()}** · {markers['winglead']} {lead} · {len(f.slots)}/{MAX_SEATS}"
+            + (f" · {f.radio}" if f.radio else ''))
 
 
 def packages(t: Tasking, flights: list[Flight], capabilities: Optional[dict], markers: dict,
              as_fields: int) -> list[tuple[str, str, bool]]:
     """The Packages section: a heading, then `as_fields` flights as their own
     columns and any others one line each."""
-    taken = sum(len(f.seats) for f in flights)
+    aircraft = sum(len(f.slots) for f in flights)
+    crew = sum(len(f.seats) for f in flights)
     # The count is the field's text, not its name: a field must have text, and
     # a blank placeholder there left an empty line under the heading.
-    count = (f"{len(flights)} flight{'s' if len(flights) != 1 else ''} · {taken} seat{'s' if taken != 1 else ''} "
-             f"taken · {sum(f.open for f in flights)} open") if flights else \
+    count = (f"{len(flights)} flight{'s' if len(flights) != 1 else ''} · {aircraft} aircraft"
+             + (f" ({crew} crew)" if crew != aircraft else '')
+             + f" · {sum(f.open for f in flights)} open") if flights else \
         "No flights yet: **Create flight** to start one."
     out = [('Packages', count, False)]
     for f in flights[:as_fields]:

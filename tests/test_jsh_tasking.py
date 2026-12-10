@@ -216,12 +216,13 @@ class TestRoleMentions:
 # ------------------------------------------------------------------ flights
 def flight(fid=1, seats=(), similar=False, taskings=('SEAD', 'DEAD'), primary='SEAD', callsign='Weasel', number=1):
     return model.Flight(fid, list(taskings), primary, callsign, number, similar,
-                        [model.Seat(n, uid, name, ac) for n, uid, name, ac in seats])
+                        [model.Seat(n, uid, name, ac, model.crew_of(ac)[1]) for n, uid, name, ac in seats])
 
 
-EVENT = model.Tasking(fixed_wing=['F-16C', 'F/A-18C', 'F-15C', 'JF-17'], rotary_wing=['Ka-50', 'Mi-24P'],
+EVENT = model.Tasking(fixed_wing=['F-16C', 'F/A-18C', 'F-15C', 'JF-17', 'F-14 Pilot', 'F-14 RIO'],
+                      rotary_wing=['Ka-50', 'Mi-24P', 'AH-64D Pilot', 'AH-64D CPG'],
                       taskings=['CAP', 'SEAD', 'DEAD', 'Strike', 'CAS', 'CSAR', 'LOGI'])
-CAPS = {'F-15C': ['CAP'], 'JF-17': ['CAP', 'SEAD', 'DEAD', 'Strike', 'CAS'], 'Ka-50': ['CAS', 'DEAD'],
+CAPS = {'AH-64D Pilot': ['CAS', 'DEAD'], 'AH-64D CPG': ['CAS', 'DEAD'], 'F-15C': ['CAP'], 'JF-17': ['CAP', 'SEAD', 'DEAD', 'Strike', 'CAS'], 'Ka-50': ['CAS', 'DEAD'],
         'Mi-24P': ['CAS', 'CSAR', 'LOGI']}
 
 
@@ -297,7 +298,7 @@ class TestFlights:
         spaced = as_dict(model.fields(model.Tasking(taskings=['CAP'], missions=['Egypt Went Rogue']), [], flights, {}, []))
         assert spaced['Missions'] == 'Egypt Went Rogue\n\u200b'
         # The count is the heading's text: no blank placeholder line under it.
-        assert model.fields(EVENT, [], flights, {}, [])[0][1] == '2 flights · 3 seats taken · 5 open'
+        assert model.fields(EVENT, [], flights, {}, [])[0][1] == '2 flights · 3 aircraft · 5 open'
 
     def test_many_flights_fold_into_lines_within_25_fields(self):
         t = model.Tasking(fixed_wing=[f'M{i}' for i in range(10)], taskings=['CAP'], time=1)
@@ -309,3 +310,75 @@ class TestFlights:
         assert len(flds) <= 25 and 'More flights' in names and 'Intel' in names
         more = dict((n, v) for n, v, _ in flds)['More flights']
         assert more.splitlines()[-1].startswith('**Eagle 12 · CAP · mixed** · ★ p12')
+
+
+class TestMulticrew:
+    def test_crew_positions_from_module_names(self):
+        assert model.crew_of('AH-64D CPG') == ('AH-64D', 'CPG')
+        assert model.crew_of('F-14 RIO') == ('F-14', 'RIO')
+        assert model.crew_of('F-16C') == ('F-16C', '')
+        assert model.crew_of('Mi-24P') == ('Mi-24P', '')
+        # The yaml can name any other pair.
+        assert model.crew_of('Huey Door', {'UH-1H': ['UH-1H', 'Huey Door']}) == ('UH-1H', 'Huey Door')
+        assert model.crew_positions('AH-64D', EVENT) == ['Pilot', 'CPG']
+
+    def test_a_crew_shares_one_aircraft_seat(self):
+        f = flight(seats=[(1, 1, 'Curse', 'AH-64D Pilot')], taskings=('CAS',), primary='CAS', callsign='Apache')
+        assert model.seat_for(f, 'AH-64D CPG') == 1                     # into the lead's AH-64D
+        f.seats.append(model.Seat(1, 2, 'Fred', 'AH-64D CPG', 'CPG'))
+        assert model.seat_for(f, 'AH-64D CPG') == 2                     # that one is full: a second AH-64D
+        f.seats += [model.Seat(2, 3, 'A', 'AH-64D Pilot', 'Pilot'), model.Seat(2, 4, 'B', 'AH-64D CPG', 'CPG')]
+        assert len(f.seats) == 4 and f.open == 2                        # 4 people, 2 aircraft, 2 seats left
+        assert model.joinable_aircraft(f, ['AH-64D CPG', 'Ka-50'], EVENT, CAPS) == ['AH-64D CPG', 'Ka-50']
+
+    def test_crewed_flight_on_the_post(self):
+        f = flight(seats=[(1, 1, 'Curse', 'AH-64D Pilot'), (1, 2, 'Fred', 'AH-64D CPG'),
+                          (2, 3, 'Goku', 'AH-64D CPG')], taskings=('CAS',), primary='CAS', callsign='Apache')
+        assert f.lead.name == 'Curse'
+        assert model.flight_text(f, EVENT, CAPS, model.markers_of(None)) == (
+            '1-1 ★ Curse (Pilot) · Fred (CPG) — AH-64D\n'
+            '1-2 Goku (CPG) · *Pilot open* — AH-64D\n*2 open*')
+        assert model.fields(EVENT, [], [f], {}, [])[0][1] == '1 flight · 2 aircraft (3 crew) · 2 open'
+
+    def test_the_pilot_leads_a_crewed_lead_aircraft(self):
+        f = flight(seats=[(1, 2, 'Fred', 'AH-64D CPG'), (1, 1, 'Curse', 'AH-64D Pilot')], similar=True)
+        assert f.lead.name == 'Curse' and f.aircraft == 'AH-64D'
+        assert model.flight_text(f, EVENT, CAPS, model.markers_of(None)).startswith(
+            '1-1 ★ Curse (Pilot) · Fred (CPG)')                          # the event's crew order, pilot first
+        assert model.joinable_aircraft(f, ['Ka-50', 'AH-64D CPG'], EVENT, CAPS) == ['AH-64D CPG']   # Similar by type
+
+    def test_full_at_four_aircraft(self):
+        f = flight(seats=[(n, n, 'x', 'F-16C') for n in range(1, 5)])
+        assert model.joinable_aircraft(f, ['F-16C'], EVENT, CAPS) == []
+
+    def test_a_closed_aircraft_takes_no_crew(self):
+        f = flight(seats=[(1, 1, 'Curse', 'AH-64D Pilot')], taskings=('CAS',), primary='CAS', callsign='Apache')
+        f.seats[0].closed = True
+        assert model.seat_for(f, 'AH-64D CPG') == 2                     # not into Curse's closed AH-64D
+        assert model.flight_text(f, EVENT, CAPS, model.markers_of(None)).startswith(
+            '1-1 ★ Curse (Pilot) · *crew closed*')                       # instead of "CPG open"
+
+
+class TestRadio:
+    def test_formats(self):
+        assert model.parse_radio('251') == '251.000 MHz'                 # above 126: a frequency
+        assert model.parse_radio('38.5mhz') == '38.500 MHz'
+        assert model.parse_radio('251,5') == '251.500 MHz'                # a decimal comma
+        assert model.parse_radio('251.000 MHz') == '251.000 MHz'
+        assert model.parse_radio('121.5') == '121.500 MHz'                # a decimal: a frequency
+        assert model.parse_radio('CH 12') == 'CH 12' and model.parse_radio('12 ch') == 'CH 12'
+        assert model.parse_radio('121') == 'CH 121'                       # 1-126 bare: a channel
+        assert model.parse_radio('CH 126') == 'CH 126'
+        assert model.parse_radio('251.000 MHz CH 12') == '251.000 MHz · CH 12'   # both
+        assert model.parse_radio('251 / ch 7') == '251.000 MHz · CH 7'
+        assert model.parse_radio('  ') == ''                               # clears it
+        assert len('251.000 MHz CH 126') <= model.RADIO_MAX
+        for bad in ('251.0000', '500 MHz', 'CH 0', 'CH 127', '127 ch', 'Texaco', '251.000 MHz!', 'x' * 21):
+            with pytest.raises(ValueError):
+                model.parse_radio(bad)
+
+    def test_on_the_post(self):
+        f = flight(seats=[(1, 1, 'Red', 'F-16C')])
+        f.radio = '251.000 MHz'
+        assert model.flight_text(f, EVENT, CAPS, model.markers_of(None)).startswith('Radio: **251.000 MHz**\n1-1 ★ Red')
+        assert model.flight_line(f, model.markers_of(None)).endswith(' · 251.000 MHz')

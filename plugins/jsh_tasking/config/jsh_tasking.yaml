@@ -47,6 +47,13 @@ DEFAULT:
   rotary_wing: [AH-64D CPG, AH-64D Pilot, CH-47F, Ka-50, Mi-8MT, Mi-24P, OH-58D, UH-1H]    # max 25
   taskings: [SEAD, DEAD, CAP, Strike, CAS, Escort, Recon, Logistics, CSAR]
 
+  # Multicrew aircraft: their crew share one seat in a flight, so two crewed
+  # AH-64Ds take two of a flight's four seats, not four. Modules named
+  # "<aircraft> Pilot / CPG / RIO / WSO / Gunner / ..." are recognised without
+  # this; list only other names.
+  # multicrew:
+  #   UH-1H: [UH-1H Pilot, UH-1H Door Gunner]
+
   # Flight packages: 1-4 pilots under one callsign; seat 1 is the flight lead.
   # The callsign comes from the pool of the flight's primary role, which its
   # creator picks. Built-in pools cover every tasking; list a role under

@@ -146,6 +146,31 @@ Weasel 1 · SEAD/DEAD · mixed        Viper 2 · CAP · F-16C only
   least one of its taskings (`capabilities`). A seat that can't fly them all
   shows its part (`JF-17 [CAP]`). Seats fill **one type per element** (1-1/1-2,
   1-3/1-4), so a mixed four-ship pairs like jets.
+- **Multicrew aircraft share a seat.** A flight's four seats are four
+  *aircraft*. `AH-64D Pilot` and `AH-64D CPG` are the two crew positions of
+  one AH-64D: a CPG joining goes into the first AH-64D in the flight that
+  has no CPG yet, so Curse (Pilot) and Fred (CPG) share 1-1:
+  `1-1 ★ Curse (Pilot) · Fred (CPG) — AH-64D`. Two crewed AH-64Ds are four
+  people in two seats, with two left open. A crew position nobody has taken
+  shows as open (`Goku (Pilot) · *CPG open*`). Names ending in Pilot, CPG,
+  RIO, WSO, Gunner, Operator, Navigator or Copilot are recognised; list any
+  other pair under `multicrew:`. The flight lead is the pilot of the first
+  aircraft. **A pilot takes their aircraft with them**: when a pilot leaves
+  a flight (Leave flight, Withdraw, Declined or dropping the module), their
+  CPG / RIO / WSO leave it too and stay signed up; the next aircraft moves up
+  to lead. A back-seater leaving takes nobody.
+- **Flight settings** (button), for a flight you're in:
+  - **Set radio** (the flight lead, or an admin): the flight's intraflight
+    radio, shown at the top of its column (`Radio: 251.500 MHz · CH 12`). A
+    frequency, 30–400 MHz with up to three decimals, a channel, 1–126, or
+    both, at most 20 characters. It's tidied as written: `251,5` →
+    `251.500 MHz`; `ch 7` or `7` → `CH 7`; `251 CH 12` → `251.000 MHz · CH 12`.
+    A bare whole number up to 126 is a channel, above that a frequency; a
+    decimal point or "MHz" always means a frequency. Empty clears it.
+  - **Close to crew / Open to crew** (the pilot of a multicrew aircraft):
+    fly without a human back-seater. A closed aircraft shows `*crew closed*`
+    instead of `*CPG open*`, and a CPG joining takes another seat. It can't
+    be closed while someone is already in it.
 - **Several flights per pilot**: a pilot flying two modules can hold a seat
   in a flight for each.
 - **Leave flight**: frees your seat. If the lead leaves, the next seat leads;

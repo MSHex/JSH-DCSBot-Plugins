@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS jsh_tasking_flights (
     callsign TEXT NOT NULL,
     number INTEGER NOT NULL,
     same_type BOOLEAN NOT NULL DEFAULT FALSE,   -- Similar: every seat flies the lead's type
+    radio TEXT NOT NULL DEFAULT '',                -- intraflight: '251.000 MHz' or '12 CH'
     created_by BIGINT,
     created_at TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
     UNIQUE (week, event, callsign, number)
@@ -92,7 +93,11 @@ CREATE TABLE IF NOT EXISTS jsh_tasking_flight_seats (
     event TEXT NOT NULL,
     discord_id BIGINT NOT NULL,
     aircraft TEXT NOT NULL,
-    PRIMARY KEY (flight_id, seat),
+    -- A multicrew aircraft's crew share its seat, one per position
+    -- ('Pilot', 'CPG', 'RIO', ...); '' for a single-seater.
+    position TEXT NOT NULL DEFAULT '',
+    closed BOOLEAN NOT NULL DEFAULT FALSE,         -- the pilot flies without a human back-seater
+    PRIMARY KEY (flight_id, seat, position),
     UNIQUE (flight_id, discord_id),
     FOREIGN KEY (week, event, discord_id) REFERENCES jsh_tasking_pilots (week, event, discord_id)
         ON UPDATE CASCADE ON DELETE CASCADE

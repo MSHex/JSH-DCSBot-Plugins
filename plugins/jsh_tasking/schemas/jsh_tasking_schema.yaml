@@ -91,6 +91,22 @@ mapping:
         range: {min: 1}
         desc: Weeks of sign-up history kept.
         example: "8"
+      multicrew:
+        type: map
+        nullable: false
+        desc: 'Multicrew aircraft whose crew share one flight seat: {aircraft: [crew modules]}. Only needed for names the plugin cannot read itself; "AH-64D Pilot" / "AH-64D CPG" and other names ending in Pilot, CPG, RIO, WSO, Gunner, Operator, Navigator or Copilot are recognised.'
+        example: "{UH-1H: [UH-1H Pilot, UH-1H Door Gunner]}"
+        mapping:
+          regex;(.+):
+            type: seq
+            nullable: false
+            desc: The modules (as in fixed_wing / rotary_wing) that are crew positions of this aircraft.
+            example: "[UH-1H Pilot, UH-1H Door Gunner]"
+            sequence:
+              - type: str
+                nullable: false
+                desc: One crew module.
+                example: UH-1H Door Gunner
       flights:
         type: map
         nullable: false

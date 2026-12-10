@@ -5,5 +5,6 @@
 CREATE TABLE IF NOT EXISTS awardautomation_selectors (
     selector TEXT PRIMARY KEY,
     server_name TEXT NOT NULL,
-    resolved_at TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc')
+    resolved_at TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc'),
+    FOREIGN KEY (server_name) REFERENCES servers (server_name) ON UPDATE CASCADE ON DELETE CASCADE
 );

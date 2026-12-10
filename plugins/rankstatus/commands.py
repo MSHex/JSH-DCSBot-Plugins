@@ -17,6 +17,8 @@ from .ranks import (
     format_decimal,
     format_playtime,
     get_rank_progress,
+    progress_bar,
+    SPACER,
 )
 
 _ = get_translation(__name__.split('.')[1])
@@ -385,6 +387,7 @@ class RankStatus(Plugin):
                         remaining=remaining_credits, current=credits, required=next_credits
                     )
                 )
+                progress.append(progress_bar(credits, next_credits))
             if next_playtime is not None:
                 remaining_playtime = max(0, next_playtime - playtime)
                 progress.append(
@@ -394,6 +397,7 @@ class RankStatus(Plugin):
                         required=format_playtime(next_playtime)
                     )
                 )
+                progress.append(progress_bar(playtime, next_playtime))
             if next_rank.get('combined') and next_credits is not None and next_playtime is not None:
                 progress.append(_('🔒 Both requirements must be met.'))
             elif next_credits is not None and next_playtime is not None:
@@ -483,6 +487,12 @@ class RankStatus(Plugin):
                 name=_('🏅 Awards ({count})').format(count=total_awards), value=award_value, inline=False)
         else:
             embed.add_field(name=_('🏅 Awards'), value=_('No awards earned yet.'), inline=False)
+
+        # A blank line under every section but the last, so each category
+        # stands apart (inline rows take their tallest field's height).
+        for index, item in enumerate(embed.fields[:-1]):
+            if len(item.value) + len(SPACER) <= 1024:
+                embed.set_field_at(index, name=item.name, value=item.value + SPACER, inline=item.inline)
 
         # The granted badge wins when it has artwork; a granted rank with no
         # `badge.img` configured falls back to the earned rank's, which is

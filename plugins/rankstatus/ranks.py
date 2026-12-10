@@ -45,6 +45,22 @@ def format_playtime(hours: float, *, round_up: bool = False) -> str:
     return f"{minutes}m"
 
 
+BAR_FULL, BAR_EMPTY = '▰', '▱'
+#: A blank line under a field: an empty line alone is trimmed by Discord, a
+#: zero-width space is not.
+SPACER = '\n\u200b'
+
+
+def progress_bar(current: float, required: float, width: int = 10) -> str:
+    """'▰▰▰▰▰▰▱▱▱▱ 67%'. Rounds down, so the bar is full only once the
+    requirement is met, never at 99.6%."""
+    if not required or required <= 0:
+        return BAR_FULL * width + ' 100%'
+    ratio = min(1.0, max(0.0, float(current) / float(required)))
+    filled = math.floor(ratio * width)
+    return f"{BAR_FULL * filled}{BAR_EMPTY * (width - filled)} {math.floor(ratio * 100)}%"
+
+
 def calculate_kd_ratio(kills: int, deaths: int) -> float:
     """Match DCSServerBot's existing zero-death K/D convention."""
     return kills / deaths if deaths > 0 else float(kills)

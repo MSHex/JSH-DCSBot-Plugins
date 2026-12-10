@@ -91,8 +91,8 @@ class TextInput:
 
 
 class Option:
-    def __init__(self, label, value, default=False):
-        self.label, self.value, self.default = label, value, default
+    def __init__(self, label, value, default=False, description=None):
+        self.label, self.value, self.default, self.description = label, value, default, description
 
 
 class NotFound(Exception):
@@ -452,28 +452,137 @@ async def main():
     too_many = await sign_up(p, channel, 'friday', fw=['F-16C', 'F/A-18C', 'A-10C II', 'AV-8B'], rw=['Ka-50'])
     check('at most 4' in too_many.last_text(), f"five aircraft refused ({too_many.last_text()})")
 
-    print('\n4. winglead per tasking, per event')
-    await sign_up(p, channel, 'friday', taskings={'F/A-18C': ['CAP', 'DEAD']})
-    it = Interaction()
-    await click(post(channel, 'friday').view, 'winglead', it)
-    lead = it.last_view()
-    await choose(lead, 'Taskings you lead', ['DEAD'], Interaction())
-    check(psql("SELECT count(*) FROM jsh_tasking_leads;").strip() == '0', "winglead waits for Submit")
-    await click(lead, 'Submit', Interaction())
-    fri = post(channel, 'friday')
-    check('DEAD: Curse' in fri.embed.field('Taskings / Winglead ★'), "Curse leads DEAD on Friday")
-    check('DEAD: Curse' not in (post(channel, 'sunday').embed.field('Taskings / Winglead ★') or ''),
-          "not on Sunday")
+    print('\n4. flight packages: create, join, leave; callsigns from the primary role')
+
+    def said(it):
+        """The last ephemeral reply (followup), not the edited form."""
+        return next((c for c, _ in reversed(it.sent) if c), '')
+
+    def flights_count():
+        return int(psql("SELECT count(*) FROM jsh_tasking_flights;").strip())
+
+    async def step(view, text, values, uid=1, name='Curse'):
+        """Change a menu that redraws the form; return the new form."""
+        it = Interaction(uid, name)
+        await choose(view, text, values, it)
+        return it.edited[-1][1] if it.edited and it.edited[-1][1] is not None else view
+
+    async def create(uid, name, aircraft=None, taskings=(), primary=None, similar=False):
+        it = Interaction(uid, name)
+        await click(post(channel, 'friday').view, 'flight_create', it)
+        view = it.last_view()
+        if aircraft:
+            view = await step(view, 'Your aircraft', [aircraft], uid, name)
+        view = await step(view, 'Taskings (one', list(taskings), uid, name)
+        if primary:
+            view = await step(view, 'Primary role', [primary], uid, name)
+        view = await step(view, 'Similar (all one', ['Similar' if similar else 'Dissimilar'], uid, name)
+        before = flights_count()
+        done = Interaction(uid, name)
+        await click(view, 'Submit', done)
+        return done, view, before
+
+    async def join(uid, name, flight_title, aircraft=None):
+        it = Interaction(uid, name)
+        await click(post(channel, 'friday').view, 'flight_join', it)
+        if 'Pick a flight' not in said(it):
+            return it
+        view = it.last_view()
+        menu = view.item('Flight')
+        value = next(o.value for o in menu.options if o.label == flight_title)
+        view = await step(view, 'Flight', [value], uid, name)
+        if aircraft:
+            await choose(view, 'Your aircraft in it', [aircraft], Interaction(uid, name))
+        done = Interaction(uid, name)
+        await click(view, 'Submit', done)
+        return done
+
+    def packages():
+        fri = post(channel, 'friday')
+        return {n: v for n, v, _ in fri.embed.fields if n.startswith('Packages') or ' · ' in n or n == 'More flights'}
+
+    labels = [c.label for c in post(channel, 'friday').view.children]
+    check('Create flight' in labels and 'Join flight' in labels and 'Leave flight' in labels
+          and 'Winglead' not in labels, f"flight buttons replace Winglead ({labels})")
+    check(post(channel, 'friday').embed.field('Taskings / Winglead ★') is None
+          and post(channel, 'friday').embed.field('Packages') == 'No flights yet: **Create flight** to start one.',
+          "Packages replaces the Taskings / Winglead field")
+
+    await sign_up(p, channel, 'friday', fw=['F/A-18C'], rw=['Ka-50'],
+                  taskings={'F/A-18C': ['CAP', 'DEAD'], 'Ka-50': ['CAS']})
+    await sign_up(p, channel, 'friday', fw=['F-16C'], rw=[], taskings={'F-16C': ['DEAD', 'CAP']}, uid=2, name='Papa')
+    await sign_up(p, channel, 'friday', fw=['F-16C'], rw=[], taskings={'F-16C': ['DEAD']}, uid=4, name='Kite')
+
+    done, form, before = await create(1, 'Curse', 'F/A-18C', ['CAP', 'DEAD'], 'DEAD')
+    check(before == 0, "the form saves nothing before Submit")
+    check([o.label for o in form.item('Primary role').options] == ['CAP', 'DEAD'],
+          "the primary role is picked from the flight's own taskings")
+    lead = said(done)
+    dead_pool = tk.model.DEFAULT_POOLS['DEAD']
+    name1 = next((n for n in dead_pool if f"You lead **{n} 1**" in lead), None)
+    check(name1 is not None and 'DEAD/CAP' in lead, f"random callsign from the DEAD pool ({lead})")
+    title1 = f"{name1} 1 · DEAD/CAP · mixed"
+    check(packages().get(title1) == '1-1 ★ Curse — F/A-18C\n*3 open*',
+          f"the flight on the post ({packages()})")
+
+    await join(2, 'Papa', title1)
+    await join(4, 'Kite', title1)
+    check(packages().get(title1) == '1-1 ★ Curse — F/A-18C\n1-3 Papa — F-16C\n1-4 Kite — F-16C\n*1 open*',
+          f"one type per element: the F-16s take 1-3 and 1-4 ({packages().get(title1)!r})")
+    check(any(k.startswith('Packages (1 flight · 3 seats taken · 1 open)') for k in packages()), "the heading counts")
+
+    done, _, _ = await create(2, 'Papa', None, ['DEAD'], None, similar=True)
+    name2 = next((n for n in dead_pool if f"You lead **{n} 1**" in said(done)), None)
+    check(name2 not in (None, name1), f"a second DEAD flight draws an unused name ({name1}, {name2})")
+    title2 = f"{name2} 1 · DEAD · F-16C only"
+    check(packages().get(title2) == '1-1 ★ Papa\n*3 open*', f"a Similar flight ({packages().get(title2)!r})")
+    nope = await join(1, 'Curse', title2)
+    check('No flight has a seat' in said(nope), f"a Similar F-16 flight takes no F/A-18 ({said(nope)})")
+
+    done, _, _ = await create(1, 'Curse', 'Ka-50', ['CAS'])
+    heli = tk.model.DEFAULT_POOLS['Attack helicopters']
+    check(any(f"You lead **{n} 1**" in said(done) for n in heli),
+          f"a helicopter flying CAS draws from the attack-helicopter pool ({said(done)})")
+    check(int(psql("SELECT count(*) FROM jsh_tasking_flight_seats WHERE discord_id = 1;").strip()) == 2,
+          "one pilot, two flights (two modules)")
+
+    it = Interaction(1, 'Curse')
+    await click(post(channel, 'friday').view, 'flight_leave', it)
+    menu = it.last_view().item('Flights to leave')
+    fid1 = next(o.value for o in menu.options if o.label == title1)
+    await choose(it.last_view(), 'Flights to leave', [fid1], Interaction(1, 'Curse'))
+    await click(it.last_view(), 'Submit', Interaction(1, 'Curse'))
+    check(packages().get(title1, '').startswith('1-1 ★ Papa — F-16C\n1-4 Kite'),
+          f"the lead leaves: the next seat leads ({packages().get(title1)!r})")
+
+    await click(post(channel, 'friday').view, 'withdraw', Interaction(2, 'Papa'))
+    check(title2 not in packages() and packages().get(title1, '').startswith('1-1 ★ Kite — F-16C'),
+          f"withdrawing empties Papa's flight (gone) and hands the other to Kite ({list(packages())})")
+    changed = await sign_up(p, channel, 'friday', fw=['F/A-18C'], rw=[], taskings={'F/A-18C': ['DEAD']},
+                            uid=4, name='Kite')
+    check(title1 not in packages() and 'Left 1 flight' in said(changed),
+          f"dropping the aircraft leaves its seat; the empty flight goes ({said(changed)})")
+
+    p.locals['DEFAULT']['flights'] = {'callsigns': 'pick'}
+    done, form, _ = await create(4, 'Kite', None, ['DEAD'])
+    pick = done.last_view()
+    check(isinstance(pick, tk.CallsignPickView), "callsigns: pick asks for the name")
+    await choose(pick, 'Callsign', ['Reaper'], Interaction(4, 'Kite'))
+    picked = Interaction(4, 'Kite')
+    await click(pick, 'Submit', picked)
+    done, _, _ = await create(4, 'Kite', None, ['DEAD'])
+    second = done.last_view()
+    check('Reaper 2' in [o.label for o in second.item('Callsign').options], "a name in use is offered with its next number")
+    await choose(second, 'Callsign', ['Reaper'], Interaction(4, 'Kite'))
+    again = Interaction(4, 'Kite')
+    await click(second, 'Submit', again)
+    check('**Reaper 1**' in said(picked) and '**Reaper 2**' in said(again),
+          f"picked: Reaper 1, then Reaper 2 ({said(picked)} / {said(again)})")
+    p.locals['DEFAULT'].pop('flights')
+    check(not any(' · ' in n for n, _, _ in post(channel, 'sunday').embed.fields), "Sunday has no flights")
+    psql("DELETE FROM jsh_tasking_flights;")
+    await sign_up(p, channel, 'friday', fw=['F/A-18C'], rw=[], taskings={'F/A-18C': ['CAP']})
     await sign_up(p, channel, 'sunday', fw=['F-16C'], taskings={'F-16C': ['DEAD']}, uid=2, name='Papa')
-    it = Interaction(2, 'Papa')
-    await click(post(channel, 'sunday').view, 'winglead', it)
-    await choose(it.last_view(), 'Taskings you lead', ['DEAD'], Interaction(2, 'Papa'))
-    await click(it.last_view(), 'Submit', Interaction(2, 'Papa'))
-    check('DEAD: Papa' in post(channel, 'sunday').embed.field('Taskings / Winglead ★'),
-          "Papa leads DEAD on Sunday while Curse leads it on Friday")
-    await sign_up(p, channel, 'friday', taskings={'F/A-18C': ['CAP']})
-    check('DEAD: —' in post(channel, 'friday').embed.field('Taskings / Winglead ★'),
-          "dropping DEAD from the aircraft gives up its winglead")
 
     print('\n5. Unsure, Declined, support roles')
     await click(post(channel, 'friday').view, 'unsure', Interaction())
@@ -556,8 +665,8 @@ async def main():
     desc = post(channel, 'friday').embed.description
     check('OBJECTIVE' not in desc and '**NOTES**' in desc and len(desc) <= 4096,
           "an emptied box removes its section; the post stays within 4096")
-    check('over: the end is cut off' in done.last_text() and 'Updated: Friday Op' in done.last_text(),
-          f"an over-long briefing is reported ({done.last_text()[:90]}...)")
+    check('over: the end is cut off' in said(done) and 'Updated: Friday Op' in said(done),
+          f"an over-long briefing is reported ({said(done)[:90]}...)")
     gone = Interaction(9, 'Hexe', admin=True)
     await p.mission_remove.f(p, gone, mission='Black Horse 02')
     check(not post(channel, 'friday').embed.description and 'took it off Friday Op' in gone.last_text()
@@ -593,8 +702,8 @@ async def main():
         await p.cog_load()
         await asyncio.gather(*p._tasks)                     # the start-up redraw, nothing else
         m = channel.messages[legacy.id]
-        check(m.embed.field('Ka-50 (1)') == '• Curse [CAS★] ? +',
-              f"old sign-up, tasking, winglead and marker carried into Friday (got {m.embed.field('Ka-50 (1)')})")
+        check(m.embed.field('Ka-50 (1)') == '• Curse [CAS] ? +',
+              f"old sign-up, tasking and marker carried into Friday (got {m.embed.field('Ka-50 (1)')})")
         check(m.view.item('signup').custom_id == 'jsh_tasking:friday:signup', "start-up redraws the old message with the new buttons")
         check(m.embed.field('Required Mods') is None, "old mods/host no longer shown")
         body = (await p.state('friday'))['body']

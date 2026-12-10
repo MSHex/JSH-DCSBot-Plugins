@@ -21,8 +21,9 @@ class Tasking(Plugin):
     A weekly tasking board in a dedicated read-only channel: one post per
     event (Friday, Sunday, ...), each with its own admin-edited briefing
     carried over week to week, sign-ups by aircraft (fixed and rotary wing)
-    or support role, taskings per aircraft, a winglead per tasking, persistent
-    extra messages, and scheduled pings. Runs on the master node only.
+    or support role, taskings per aircraft, flight packages of 1-4 pilots
+    under one callsign, persistent extra messages, and scheduled pings.
+    Runs on the master node only.
     """
 
     def __init__(self, bot: DCSServerBot, eventlistener=None):
@@ -95,6 +96,16 @@ class Tasking(Plugin):
     def capabilities(self) -> dict[str, list[str]]:
         """Aircraft -> the taskings it can fly. Aircraft not listed fly any."""
         return {str(k): list(v or []) for k, v in (self.cfg().get('capabilities') or {}).items()}
+
+    def flights_cfg(self) -> dict:
+        return self.cfg().get('flights') or {}
+
+    def callsign_mode(self) -> str:
+        """`random` (default): the bot draws the callsign. `pick`: the creator chooses."""
+        return 'pick' if str(self.flights_cfg().get('callsigns', 'random')).lower() == 'pick' else 'random'
+
+    def pools(self) -> dict[str, list[str]]:
+        return model.pools_of(self.flights_cfg().get('pools'))
 
     def options(self, what: str) -> list[str]:
         """What /tasking choose offers for `what`, from the yaml."""
@@ -251,7 +262,7 @@ class Tasking(Plugin):
                                "updated_at = now() AT TIME ZONE 'utc' WHERE event = %(e)s",
                                {'c': Jsonb(changes), 'u': user_id, 'e': event})
 
-    async def pilots(self, week, event: str) -> tuple[list[model.Pilot], dict[str, int]]:
+    async def pilots(self, week, event: str) -> tuple[list[model.Pilot], list[model.Flight]]:
         async with self.apool.connection() as conn:
             cur = await conn.cursor(row_factory=dict_row).execute("""
                 SELECT p.discord_id, p.name, p.tentative, p.declined,
@@ -264,10 +275,21 @@ class Tasking(Plugin):
                 GROUP BY p.week, p.event, p.discord_id ORDER BY p.name""", {'w': week, 'e': event})
             pilots = [model.Pilot(r['discord_id'], r['name'], {role: list(t or []) for role, t in r['roles']},
                                   r['tentative'], r['declined']) for r in await cur.fetchall()]
-            cur = await conn.execute("SELECT tasking, discord_id FROM jsh_tasking_leads "
-                                     "WHERE week = %(w)s AND event = %(e)s", {'w': week, 'e': event})
-            leads = {t: d for t, d in await cur.fetchall()}
-        return pilots, leads
+            cur = await conn.cursor(row_factory=dict_row).execute("""
+                SELECT f.id, f.taskings, f.primary_role, f.callsign, f.number, f.same_type,
+                       COALESCE(json_agg(json_build_array(s.seat, s.discord_id, p.name, s.aircraft)
+                                         ORDER BY s.seat) FILTER (WHERE s.seat IS NOT NULL), '[]') AS seats
+                FROM jsh_tasking_flights f
+                LEFT JOIN jsh_tasking_flight_seats s ON s.flight_id = f.id
+                LEFT JOIN jsh_tasking_pilots p
+                  ON p.week = s.week AND p.event = s.event AND p.discord_id = s.discord_id
+                WHERE f.week = %(w)s AND f.event = %(e)s
+                GROUP BY f.id ORDER BY f.id""", {'w': week, 'e': event})
+            flights = [model.Flight(r['id'], list(r['taskings'] or []), r['primary_role'], r['callsign'],
+                                    r["number"], r["same_type"],
+                                    [model.Seat(int(a), int(b), c or str(b), d) for a, b, c, d in r['seats']])
+                       for r in await cur.fetchall()]
+        return pilots, flights
 
     # ---------------------------------------------------------- event time
     async def discord_event(self, event: str) -> tuple[Optional[int], str]:
@@ -295,11 +317,11 @@ class Tasking(Plugin):
         if start:
             t.time, t.event_url = start, url
         self._shown_time[event] = t.time
-        pilots, leads = await self.pilots(state['week'], event)
+        pilots, flights = await self.pilots(state['week'], event)
         missions = await self.missions_of(t.missions)
         t.missions = [m['name'] for m in missions]
         desc = model.description(t, missions)
-        flds = model.fields(t, pilots, leads, self.markers(state), self.intel())
+        flds = model.fields(t, pilots, flights, self.markers(state), self.intel(), self.capabilities())
         over = model.embed_size(t.title, desc, flds) - model.TOTAL_MAX + 50
         if over > 0:                                 # the briefing gives way, never the sign-ups
             desc = model.clip(desc, max(100, len(desc) - over))
@@ -331,11 +353,12 @@ class Tasking(Plugin):
             self.bot.add_view(view, message_id=message.id)
 
     # --------------------------------------------------------------- signups
-    async def current(self, event: str, uid: int) -> tuple[model.Tasking, Optional[model.Pilot], dict, dict]:
+    async def current(self, event: str, uid: int) -> tuple[model.Tasking, Optional[model.Pilot],
+                                                           list[model.Flight], dict]:
         state = await self.state(event)
-        pilots, leads = await self.pilots(state['week'], event) if state['week'] else ([], {})
+        pilots, flights = await self.pilots(state['week'], event) if state['week'] else ([], [])
         me = next((p for p in pilots if p.discord_id == uid), None)
-        return model.Tasking.from_dict(state['body']), me, leads, state
+        return model.Tasking.from_dict(state['body']), me, flights, state
 
     async def aircraft_picker(self, interaction: discord.Interaction, event: str) -> None:
         await interaction.response.defer(ephemeral=True)
@@ -351,16 +374,176 @@ class Tasking(Plugin):
             f"**{self.event_title(event)}** — pick up to {model.MAX_AIRCRAFT} aircraft, then **Submit**.",
             ephemeral=True, view=AircraftView(self, event, t, mine, me.roles if me else {}))
 
-    async def winglead_picker(self, interaction: discord.Interaction, event: str) -> None:
+    # --------------------------------------------------------------- flights
+    @staticmethod
+    def my_aircraft(me: Optional[model.Pilot]) -> list[str]:
+        return [r for r in (me.roles if me else {}) if r not in model.SUPPORT_ROLES]
+
+    async def flight_creator(self, interaction: discord.Interaction, event: str) -> None:
         await interaction.response.defer(ephemeral=True)
-        _, me, leads, _ = await self.current(event, interaction.user.id)
-        if not me or not me.taskings:
-            await interaction.followup.send("Pick your aircraft and their taskings first; winglead is per tasking.",
+        t, me, _, state = await self.current(event, interaction.user.id)
+        mine = self.my_aircraft(me)
+        if not state['week']:
+            await interaction.followup.send("No tasking is posted yet.", ephemeral=True)
+            return
+        if not mine or me.declined:
+            await interaction.followup.send("Sign up with an aircraft first (**Sign up / change aircraft**).",
                                             ephemeral=True)
             return
-        await interaction.followup.send("Which of your taskings do you lead? Then **Submit**.", ephemeral=True,
-                                        view=WingleadView(self, event, me.taskings,
-                                                          [t for t in me.taskings if leads.get(t) == me.discord_id]))
+        view = CreateFlightView(self, event, t, mine)
+        await interaction.followup.send(view.text(), ephemeral=True, view=view)
+
+    async def flight_joiner(self, interaction: discord.Interaction, event: str) -> None:
+        await interaction.response.defer(ephemeral=True)
+        t, me, flights, state = await self.current(event, interaction.user.id)
+        mine = self.my_aircraft(me)
+        if not mine or me.declined:
+            await interaction.followup.send("Sign up with an aircraft first (**Sign up / change aircraft**).",
+                                            ephemeral=True)
+            return
+        caps = self.capabilities()
+        open_to_me = [(f, model.joinable_aircraft(f, mine, t, caps)) for f in flights
+                      if f.open and not f.has(me.discord_id)]
+        open_to_me = [(f, able) for f, able in open_to_me if able]
+        if not open_to_me:
+            await interaction.followup.send("No flight has a seat your aircraft can take. **Create flight** to "
+                                            "start one.", ephemeral=True)
+            return
+        await interaction.followup.send("Pick a flight, then **Submit**.", ephemeral=True,
+                                        view=JoinFlightView(self, event, open_to_me[:25]))
+
+    async def flight_leaver(self, interaction: discord.Interaction, event: str) -> None:
+        await interaction.response.defer(ephemeral=True)
+        _, me, flights, _ = await self.current(event, interaction.user.id)
+        mine = [f for f in flights if me and f.has(me.discord_id)]
+        if not mine:
+            await interaction.followup.send("You're not in a flight.", ephemeral=True)
+            return
+        await interaction.followup.send("Which flight(s) do you leave? Then **Submit**.", ephemeral=True,
+                                        view=LeaveFlightView(self, event, mine[:25]))
+
+    @staticmethod
+    async def tidy_flights(conn, week, event: str) -> None:
+        """After seats go: a flight that lost its lead is led by its next seat,
+        and an empty flight is gone."""
+        p = {'w': week, 'e': event}
+        await conn.execute("""
+            UPDATE jsh_tasking_flight_seats s SET seat = 1
+            FROM (SELECT DISTINCT ON (flight_id) flight_id, seat FROM jsh_tasking_flight_seats
+                  WHERE week = %(w)s AND event = %(e)s
+                    AND flight_id NOT IN (SELECT flight_id FROM jsh_tasking_flight_seats
+                                          WHERE week = %(w)s AND event = %(e)s AND seat = 1)
+                  ORDER BY flight_id, seat) m
+            WHERE s.flight_id = m.flight_id AND s.seat = m.seat""", p)
+        await conn.execute("""
+            DELETE FROM jsh_tasking_flights f WHERE week = %(w)s AND event = %(e)s
+              AND NOT EXISTS (SELECT 1 FROM jsh_tasking_flight_seats s WHERE s.flight_id = f.id)""", p)
+
+    async def create_flight(self, interaction: discord.Interaction, event: str, aircraft: str,
+                            taskings: list[str], primary: str, similar: bool,
+                            callsign: Optional[str] = None) -> None:
+        """A new flight with the creator in seat 1. The callsign is drawn from
+        the primary role's pool unless `callsign` was picked from it."""
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True)
+        t, me, flights, state = await self.current(event, interaction.user.id)
+        caps = self.capabilities()
+        if aircraft not in self.my_aircraft(me):
+            await interaction.followup.send(f"You're no longer signed up with the {aircraft}.", ephemeral=True)
+            return
+        able = model.taskings_for(aircraft, t, caps)
+        taskings = [x for x in t.taskings if x in taskings and x in able]
+        if not taskings or primary not in taskings:
+            await interaction.followup.send("Those taskings aren't offered for this event or aircraft any more.",
+                                            ephemeral=True)
+            return
+        rotary = aircraft in t.rotary_wing and aircraft not in t.fixed_wing
+        pool = model.pool_for(primary, rotary, self.pools())
+        if not pool:
+            await interaction.followup.send(f"No callsigns are set up for {primary} (`flights.pools` in "
+                                            f"jsh_tasking.yaml).", ephemeral=True)
+            return
+        week = state['week']
+        async with self.apool.connection() as conn:
+            async with conn.transaction():
+                flight_id, name, number = None, None, None
+                for _ in range(10):                   # someone else may take the name meanwhile
+                    cur = await conn.execute("SELECT callsign, number FROM jsh_tasking_flights "
+                                             "WHERE week=%(w)s AND event=%(e)s", {'w': week, 'e': event})
+                    used = [(c, n) for c, n in await cur.fetchall()]
+                    if callsign:
+                        name, number = callsign, model.next_number(callsign, used)
+                    else:
+                        name, number = model.draw_callsign(pool, used)
+                    cur = await conn.execute("""
+                        INSERT INTO jsh_tasking_flights (week, event, taskings, primary_role, callsign, number,
+                                                         same_type, created_by)
+                        VALUES (%(w)s, %(e)s, %(t)s, %(p)s, %(c)s, %(n)s, %(s)s, %(u)s)
+                        ON CONFLICT (week, event, callsign, number) DO NOTHING RETURNING id""",
+                                             {'w': week, 'e': event, 't': taskings, 'p': primary, 'c': name,
+                                              'n': number, 's': similar, 'u': interaction.user.id})
+                    row = await cur.fetchone()
+                    if row:
+                        flight_id = row[0]
+                        break
+                if flight_id is None:
+                    await interaction.followup.send("Couldn't get a free callsign; try again.", ephemeral=True)
+                    return
+                await conn.execute("INSERT INTO jsh_tasking_flight_seats (flight_id, seat, week, event, "
+                                   "discord_id, aircraft) VALUES (%(f)s, 1, %(w)s, %(e)s, %(u)s, %(a)s)",
+                                   {'f': flight_id, 'w': week, 'e': event, 'u': interaction.user.id,
+                                    'a': aircraft})
+        await self.refresh(event)
+        kind = f"{aircraft} only" if similar else 'mixed aircraft'
+        await interaction.followup.send(f"You lead **{name} {number}** ({'/'.join([primary] + [x for x in taskings if x != primary])}, "
+                                        f"{kind}). Others join with **Join flight**.", ephemeral=True)
+
+    async def join_flight(self, interaction: discord.Interaction, event: str, flight_id: int,
+                          aircraft: str) -> None:
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True)
+        t, me, flights, state = await self.current(event, interaction.user.id)
+        flight = next((f for f in flights if f.id == flight_id), None)
+        if not flight:
+            await interaction.followup.send("That flight is gone.", ephemeral=True)
+            return
+        if flight.has(interaction.user.id):
+            await interaction.followup.send(f"You're already in {flight.callsign} {flight.number}.", ephemeral=True)
+            return
+        if aircraft not in model.joinable_aircraft(flight, self.my_aircraft(me), t, self.capabilities()):
+            await interaction.followup.send(f"The {aircraft} can't take a seat in {flight.callsign} "
+                                            f"{flight.number}.", ephemeral=True)
+            return
+        seat = model.seat_for(flight, aircraft)
+        if seat is None:
+            await interaction.followup.send(f"{flight.callsign} {flight.number} is full.", ephemeral=True)
+            return
+        async with self.apool.connection() as conn:
+            cur = await conn.execute("""
+                INSERT INTO jsh_tasking_flight_seats (flight_id, seat, week, event, discord_id, aircraft)
+                VALUES (%(f)s, %(s)s, %(w)s, %(e)s, %(u)s, %(a)s)
+                ON CONFLICT DO NOTHING RETURNING seat""",
+                                     {'f': flight_id, 's': seat, 'w': state['week'], 'e': event,
+                                      'u': interaction.user.id, 'a': aircraft})
+            took = await cur.fetchone()
+        if not took:
+            await interaction.followup.send("Someone took that seat a moment ago; try again.", ephemeral=True)
+            return
+        await self.refresh(event)
+        await interaction.followup.send(f"You're **{flight.callsign} {flight.number}-{seat}** in the {aircraft}.",
+                                        ephemeral=True)
+
+    async def leave_flights(self, interaction: discord.Interaction, event: str, flight_ids: list[int]) -> None:
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True)
+        state = await self.state(event)
+        async with self.apool.connection() as conn:
+            async with conn.transaction():
+                await conn.execute("DELETE FROM jsh_tasking_flight_seats WHERE discord_id = %(u)s "
+                                   "AND flight_id = ANY(%(f)s)", {'u': interaction.user.id, 'f': flight_ids})
+                await self.tidy_flights(conn, state['week'], event)
+        await self.refresh(event)
+        await interaction.followup.send("Left." if flight_ids else "Nothing left.", ephemeral=True)
 
     async def signup(self, interaction: discord.Interaction, event: str, action: str, value=None) -> None:
         if not interaction.response.is_done():
@@ -397,12 +580,17 @@ class Tasking(Plugin):
                     for role, tasks in value.items():
                         await conn.execute("INSERT INTO jsh_tasking_roles (week, event, discord_id, role, taskings) "
                                            "VALUES (%(w)s, %(e)s, %(u)s, %(r)s, %(t)s)", {**p, 'r': role, 't': tasks})
-                    flown = sorted({x for tasks in value.values() for x in tasks})
-                    await conn.execute(f"DELETE FROM jsh_tasking_leads WHERE {mine} AND tasking <> ALL(%(t)s)",
-                                       {**p, 't': flown})
+                    # A seat goes with the aircraft it was for.
+                    cur = await conn.execute(f"DELETE FROM jsh_tasking_flight_seats WHERE {mine} "
+                                             f"AND aircraft <> ALL(%(a)s) RETURNING flight_id",
+                                             {**p, 'a': list(value)})
+                    dropped = len(await cur.fetchall())
+                    await self.tidy_flights(conn, week, event)
                     await conn.execute(f"UPDATE jsh_tasking_pilots SET declined=FALSE WHERE {mine}", p)
                     reply = '\n'.join(f"**{a}**: {', '.join(t) or 'no tasking'}" for a, t in value.items()) \
                         or "No aircraft."
+                    if dropped:
+                        reply += f"\nLeft {dropped} flight(s) whose aircraft you dropped."
                 elif action == 'support':
                     cur = await conn.execute(f"DELETE FROM jsh_tasking_roles WHERE {mine} AND role=%(r)s "
                                              "RETURNING role", {**p, 'r': value})
@@ -413,42 +601,20 @@ class Tasking(Plugin):
                                            "VALUES (%(w)s, %(e)s, %(u)s, %(r)s)", {**p, 'r': value})
                         await conn.execute(f"UPDATE jsh_tasking_pilots SET declined=FALSE WHERE {mine}", p)
                         reply = f"Signed up as {value}."
-                elif action == 'winglead':
-                    # value: the taskings this pilot wants to lead (from WingleadView).
-                    cur = await conn.execute(f"SELECT taskings FROM jsh_tasking_roles WHERE {mine}", p)
-                    flying = {x for (tasks,) in await cur.fetchall() for x in (tasks or [])}
-                    await conn.execute(f"DELETE FROM jsh_tasking_leads WHERE {mine} AND tasking <> ALL(%(t)s)",
-                                       {**p, 't': value})
-                    took, taken = [], []
-                    for t in value:
-                        if t not in flying:
-                            continue
-                        cur = await conn.execute("INSERT INTO jsh_tasking_leads (week, event, tasking, discord_id) "
-                                                 "VALUES (%(w)s, %(e)s, %(t)s, %(u)s) "
-                                                 "ON CONFLICT (week, event, tasking) DO NOTHING RETURNING tasking",
-                                                 {**p, 't': t})
-                        if await cur.fetchone():
-                            took.append(t)
-                        else:
-                            cur = await conn.execute("SELECT discord_id FROM jsh_tasking_leads "
-                                                     "WHERE week=%(w)s AND event=%(e)s AND tasking=%(t)s",
-                                                     {**p, 't': t})
-                            holder = (await cur.fetchone())[0]
-                            (took if holder == uid else taken).append(t if holder == uid else f"{t} (<@{holder}>)")
-                    reply = (f"Winglead for: {', '.join(took) or 'none'}."
-                             + (f" Already led: {', '.join(taken)}." if taken else ''))
                 elif action == 'unsure':
                     cur = await conn.execute(f"UPDATE jsh_tasking_pilots SET tentative = NOT tentative, "
                                              f"declined=FALSE WHERE {mine} RETURNING tentative", p)
                     reply = "Marked unsure." if (await cur.fetchone())[0] else "No longer unsure."
                 elif action == 'declined':
                     await conn.execute(f"DELETE FROM jsh_tasking_roles WHERE {mine}", p)
-                    await conn.execute(f"DELETE FROM jsh_tasking_leads WHERE {mine}", p)
+                    await conn.execute(f"DELETE FROM jsh_tasking_flight_seats WHERE {mine}", p)
+                    await self.tidy_flights(conn, week, event)
                     await conn.execute(f"UPDATE jsh_tasking_pilots SET declined=TRUE, tentative=FALSE "
                                        f"WHERE {mine}", p)
                     reply = "Marked as declined."
                 elif action == 'withdraw':
                     await conn.execute(f"DELETE FROM jsh_tasking_pilots WHERE {mine}", p)
+                    await self.tidy_flights(conn, week, event)
                     reply = f"Removed from {self.event_title(event)}."
         await self.refresh(event)
         await interaction.followup.send(reply, ephemeral=True)
@@ -481,6 +647,8 @@ class Tasking(Plugin):
                                        {'m': msg.id, 'i': board['id']})
                 keep = int(self.cfg().get('keep_weeks', 8))
                 await conn.execute("DELETE FROM jsh_tasking_pilots WHERE week < %(w)s",
+                                   {'w': week - timedelta(weeks=keep)})
+                await conn.execute("DELETE FROM jsh_tasking_flights WHERE week < %(w)s",
                                    {'w': week - timedelta(weeks=keep)})
             for ev in self.events():
                 await self.state(ev['key'])
@@ -651,7 +819,7 @@ class Tasking(Plugin):
         await interaction.followup.send(f"{self.event_title(key)} — choose {what.replace('_', ' ')}, then **Submit**:",
                                         ephemeral=True, view=ChooseView(self, key, what, options, getattr(current, what)))
 
-    @tasking.command(name='marker', description='Change a marker (unsure / multiple roles / winglead)')
+    @tasking.command(name='marker', description='Change a marker (unsure / multiple roles / winglead = flight lead)')
     @app_commands.guild_only()
     @app_commands.describe(value='Text or emoji, e.g. * or :hourglass: or <:name:id>')
     async def marker(self, interaction: discord.Interaction,
@@ -957,10 +1125,13 @@ class TaskingView(discord.ui.View):
                                    style=discord.ButtonStyle.primary, row=0)
         signup.callback = lambda i: plugin.aircraft_picker(i, event)
         self.add_item(signup)
-        lead = discord.ui.Button(custom_id=cid + 'winglead', label='Winglead',
-                                 style=discord.ButtonStyle.primary, row=0)
-        lead.callback = lambda i: plugin.winglead_picker(i, event)
-        self.add_item(lead)
+        for key, label, style, handler in (
+                ('flight_create', 'Create flight', discord.ButtonStyle.primary, plugin.flight_creator),
+                ('flight_join', 'Join flight', discord.ButtonStyle.primary, plugin.flight_joiner),
+                ('flight_leave', 'Leave flight', discord.ButtonStyle.secondary, plugin.flight_leaver)):
+            button = discord.ui.Button(custom_id=cid + key, label=label, style=style, row=0)
+            button.callback = (lambda h: (lambda i: h(i, event)))(handler)
+            self.add_item(button)
         for n, role in enumerate(model.SUPPORT_ROLES):
             button = discord.ui.Button(custom_id=f"{cid}support{n}", label=role,
                                        style=discord.ButtonStyle.success, row=1)
@@ -1068,22 +1239,184 @@ class AircraftTaskingView(discord.ui.View):
         self.stop()
 
 
-class WingleadView(discord.ui.View):
-    def __init__(self, plugin: Tasking, event: str, mine: list[str], leading: list[str]):
-        super().__init__(timeout=300)
-        self.picked = list(leading)
-        select = _select('Taskings you lead (none = step down)', mine, leading, 0)
+class CreateFlightView(discord.ui.View):
+    """
+    Create a flight: your aircraft (if you signed up with more than one), its
+    taskings, the primary role (if more than one tasking), similar or mixed,
+    then Submit. A menu change redraws the form, since the choices on one
+    menu depend on another.
+    """
 
+    def __init__(self, plugin: Tasking, event: str, t: model.Tasking, mine: list[str],
+                 aircraft: Optional[str] = None, taskings: Optional[list[str]] = None,
+                 primary: Optional[str] = None, similar: Optional[bool] = None):
+        super().__init__(timeout=600)
+        self.plugin, self.event, self.t, self.mine = plugin, event, t, mine
+        caps = plugin.capabilities()
+        flyable = [a for a in mine if model.taskings_for(a, t, caps)]
+        self.aircraft = aircraft if aircraft in flyable else (flyable[0] if flyable else None)
+        self.able = model.taskings_for(self.aircraft, t, caps) if self.aircraft else []
+        self.taskings = [x for x in (taskings or []) if x in self.able]
+        self.primary = primary if primary in self.taskings else (self.taskings[0] if self.taskings else None)
+        self.similar = similar
+        if len(flyable) > 1:
+            self._menu(_select('Your aircraft for this flight', flyable, [self.aircraft], 0, 1), 'aircraft')
+        if self.able:
+            self._menu(_select('Taskings (one or several)', self.able, self.taskings, 1), 'taskings')
+        if len(self.taskings) > 1:
+            self._menu(_select('Primary role (decides the callsign)', self.taskings, [self.primary], 2, 1),
+                       'primary')
+        kinds = ['Similar', 'Dissimilar']
+        chosen = [] if similar is None else [kinds[0] if similar else kinds[1]]
+        menu = discord.ui.Select(placeholder='Similar (all one type) or Dissimilar (mixed)?', min_values=0,
+                                 max_values=1, row=3, options=[
+            discord.SelectOption(label='Similar', value='Similar', default='Similar' in chosen,
+                                 description=f"Every seat flies the {self.aircraft}" if self.aircraft else None),
+            discord.SelectOption(label='Dissimilar', value='Dissimilar', default='Dissimilar' in chosen,
+                                 description='Any aircraft that can fly one of its taskings')])
+        self._menu(menu, 'similar')
+        submit = discord.ui.Button(label='Submit', style=discord.ButtonStyle.success, row=4)
+        submit.callback = self.submit
+        self.add_item(submit)
+
+    def text(self) -> str:
+        if not self.aircraft:
+            return "None of your aircraft can fly this event's taskings."
+        return "**Create flight** — pick its taskings and type, then **Submit**."
+
+    def _menu(self, select: discord.ui.Select, what: str) -> None:
         async def changed(interaction: discord.Interaction):
-            self.picked = list(select.values)
-            await _keep(interaction)
+            values = list(select.values)
+            state = dict(aircraft=self.aircraft, taskings=self.taskings, primary=self.primary,
+                         similar=self.similar)
+            if what == 'aircraft':
+                state['aircraft'] = values[0] if values else self.aircraft
+            elif what == 'taskings':
+                state['taskings'] = values
+            elif what == 'primary':
+                state['primary'] = values[0] if values else self.primary
+            else:
+                state['similar'] = None if not values else values[0] == 'Similar'
+            view = CreateFlightView(self.plugin, self.event, self.t, self.mine, **state)
+            await interaction.response.edit_message(content=view.text(), view=view)
+            self.stop()
         select.callback = changed
         self.add_item(select)
+
+    async def submit(self, interaction: discord.Interaction):
+        if not self.taskings:
+            await interaction.response.send_message("Pick at least one tasking.", ephemeral=True)
+            return
+        if self.similar is None:
+            await interaction.response.send_message("Pick **Similar** or **Dissimilar**.", ephemeral=True)
+            return
+        if self.plugin.callsign_mode() == 'pick':
+            rotary = self.aircraft in self.t.rotary_wing and self.aircraft not in self.t.fixed_wing
+            pool = model.pool_for(self.primary, rotary, self.plugin.pools())
+            if pool:
+                _, _, flights, _ = await self.plugin.current(self.event, interaction.user.id)
+                used = [(f.callsign, f.number) for f in flights]
+                await interaction.response.edit_message(
+                    content="Pick the callsign, then **Submit**.",
+                    view=CallsignPickView(self.plugin, self.event, pool, used,
+                                          (self.aircraft, self.taskings, self.primary, self.similar)))
+                self.stop()
+                return
+        await interaction.response.edit_message(content="Creating the flight…", view=None)
+        await self.plugin.create_flight(interaction, self.event, self.aircraft, self.taskings, self.primary,
+                                        self.similar)
+        self.stop()
+
+
+class CallsignPickView(discord.ui.View):
+    """`callsigns: pick`: the primary role's pool; a name in use gets its next number."""
+
+    def __init__(self, plugin: Tasking, event: str, pool: list[str], used: list[tuple[str, int]], flight: tuple):
+        super().__init__(timeout=600)
+        self.picked = None
+        menu = discord.ui.Select(placeholder='Callsign', min_values=1, max_values=1, row=0, options=[
+            discord.SelectOption(label=f"{name} {model.next_number(name, used)}"[:100], value=name[:100])
+            for name in pool[:25]])
+
+        async def changed(interaction: discord.Interaction):
+            self.picked = menu.values[0] if menu.values else None
+            await _keep(interaction)
+        menu.callback = changed
+        self.add_item(menu)
         submit = discord.ui.Button(label='Submit', style=discord.ButtonStyle.success, row=1)
 
         async def done(interaction: discord.Interaction):
-            await interaction.response.edit_message(content="Saved.", view=None)
-            await plugin.signup(interaction, event, 'winglead', self.picked)
+            if not self.picked:
+                await interaction.response.send_message("Pick a callsign.", ephemeral=True)
+                return
+            await interaction.response.edit_message(content="Creating the flight…", view=None)
+            await plugin.create_flight(interaction, event, *flight, callsign=self.picked)
+            self.stop()
+        submit.callback = done
+        self.add_item(submit)
+
+
+class JoinFlightView(discord.ui.View):
+    """Flights with a seat for you, then (if more than one fits) which aircraft."""
+
+    def __init__(self, plugin: Tasking, event: str, offers: list[tuple[model.Flight, list[str]]],
+                 flight_id: Optional[int] = None, aircraft: Optional[str] = None):
+        super().__init__(timeout=600)
+        self.plugin, self.event, self.offers = plugin, event, offers
+        self.flight = next((f for f, _ in offers if f.id == flight_id), None)
+        able = next((a for f, a in offers if self.flight and f.id == self.flight.id), [])
+        self.aircraft = aircraft if aircraft in able else (able[0] if able else None)
+        menu = discord.ui.Select(placeholder='Flight', min_values=0, max_values=1, row=0, options=[
+            discord.SelectOption(label=f.title()[:100], value=str(f.id), default=bool(self.flight and f.id == self.flight.id),
+                                 description=(f"Lead {f.lead.name} · {f.open} open" if f.lead else f"{f.open} open")[:100])
+            for f, _ in offers])
+
+        async def picked(interaction: discord.Interaction):
+            fid = int(menu.values[0]) if menu.values else None
+            view = JoinFlightView(plugin, event, offers, fid)
+            await interaction.response.edit_message(view=view)
+            self.stop()
+        menu.callback = picked
+        self.add_item(menu)
+        if len(able) > 1:
+            which = _select('Your aircraft in it', able, [self.aircraft], 1, 1)
+
+            async def chose(interaction: discord.Interaction):
+                self.aircraft = which.values[0] if which.values else self.aircraft
+                await _keep(interaction)
+            which.callback = chose
+            self.add_item(which)
+        submit = discord.ui.Button(label='Submit', style=discord.ButtonStyle.success, row=2)
+
+        async def done(interaction: discord.Interaction):
+            if not self.flight or not self.aircraft:
+                await interaction.response.send_message("Pick a flight.", ephemeral=True)
+                return
+            await interaction.response.edit_message(content="Joining…", view=None)
+            await plugin.join_flight(interaction, event, self.flight.id, self.aircraft)
+            self.stop()
+        submit.callback = done
+        self.add_item(submit)
+
+
+class LeaveFlightView(discord.ui.View):
+    def __init__(self, plugin: Tasking, event: str, flights: list[model.Flight]):
+        super().__init__(timeout=300)
+        self.picked: list[int] = []
+        menu = discord.ui.Select(placeholder='Flights to leave', min_values=0, max_values=len(flights), row=0,
+                                 options=[discord.SelectOption(label=f.title()[:100], value=str(f.id))
+                                          for f in flights])
+
+        async def changed(interaction: discord.Interaction):
+            self.picked = [int(v) for v in menu.values]
+            await _keep(interaction)
+        menu.callback = changed
+        self.add_item(menu)
+        submit = discord.ui.Button(label='Submit', style=discord.ButtonStyle.danger, row=1)
+
+        async def done(interaction: discord.Interaction):
+            await interaction.response.edit_message(content="Leaving…", view=None)
+            await plugin.leave_flights(interaction, event, self.picked)
             self.stop()
         submit.callback = done
         self.add_item(submit)

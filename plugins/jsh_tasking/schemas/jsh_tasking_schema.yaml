@@ -91,6 +91,34 @@ mapping:
         range: {min: 1}
         desc: Weeks of sign-up history kept.
         example: "8"
+      flights:
+        type: map
+        nullable: false
+        desc: Flight packages (1-4 pilots under one callsign, seat 1 the flight lead).
+        example: "{callsigns: random}"
+        mapping:
+          callsigns:
+            type: str
+            nullable: false
+            enum: [random, pick]
+            desc: "random (default): the bot draws the callsign from the primary role's pool. pick: the flight's creator chooses from it."
+            example: random
+          pools:
+            type: map
+            nullable: false
+            desc: Callsigns per primary role. A role listed here replaces the built-in list; roles left out keep it. "Attack helicopters" is used for helicopter flights flying CAS, DEAD, Escort or Recon.
+            example: "{SEAD: [Weasel, Wild, Stinger], CSAR: [Jolly, Pedro, Sandy]}"
+            mapping:
+              regex;(.+):
+                type: seq
+                nullable: false
+                desc: The callsigns for this role (a tasking name, or Attack helicopters / GCI).
+                example: "[Weasel, Wild, Stinger]"
+                sequence:
+                  - type: str
+                    nullable: false
+                    desc: One callsign.
+                    example: Weasel
       capabilities:
         type: map
         nullable: false

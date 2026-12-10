@@ -5,6 +5,7 @@ tasking plus its sign-ups into embed text.
 """
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Iterable, Optional
@@ -14,6 +15,8 @@ WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
 #: Support roles always offered in the sign-up menu, next to the modules.
 SUPPORT_ROLES = ['GCI', 'Blue Tactical Commander', 'Game Master']
 
+#: `winglead` marks a flight's lead (seat 1); the key keeps its pre-1.8 name
+#: so a configured marker still applies.
 DEFAULT_MARKERS = {'unsure': '*', 'multiple': '+', 'winglead': '★'}
 
 #: Aircraft one pilot can sign up with in one go: one tasking menu per
@@ -98,14 +101,13 @@ class Pilot:
         return out
 
 
-def label(p: Pilot, markers: dict, leads: dict[str, int], role: Optional[str] = None) -> str:
-    """'Curse [DEAD★/Strike] * +' -- name, the taskings flown in `role` (the
-    winglead marked on the one led), then the markers that apply."""
+def label(p: Pilot, markers: dict, role: Optional[str] = None) -> str:
+    """'Curse [DEAD/Strike] * +' -- name, the taskings flown in `role`, then
+    the markers that apply."""
     text = p.name
     tasks = p.roles.get(role, []) if role else p.taskings
     if tasks:
-        text += " [" + "/".join(t + (markers['winglead'] if leads.get(t) == p.discord_id else '')
-                               for t in tasks) + "]"
+        text += " [" + "/".join(tasks) + "]"
     if p.unsure:
         text += f" {markers['unsure']}"
     if len(p.roles) > 1:
@@ -218,9 +220,214 @@ def legacy_briefing(body: dict) -> Optional[dict]:
 BREAK = ('\u200b', '\u200b', False)
 
 
-def fields(t: Tasking, pilots: Iterable[Pilot], leads: dict[str, int], markers: dict,
-           intel: list[tuple[str, str]]) -> list[tuple[str, str, bool]]:
-    """(name, value, inline) for every field, in display order, within Discord's limits."""
+# ------------------------------------------------------------------- flights
+#: Seats in a flight: 1-1 lead, 1-2 wingman, 1-3 element lead, 1-4 element wingman.
+MAX_SEATS = 4
+
+#: Callsign pools by primary role. The yaml's `flights.pools` replaces a role's
+#: list; roles it doesn't name keep these. Traditional USAF/USN/USMC/Army
+#: callsigns, without DCS's AI AWACS and tanker names, brevity words or JSH's
+#: squadron names.
+DEFAULT_POOLS = {
+    'CAP': ['Eagle', 'Raptor', 'Hunter', 'Phantom', 'Ghostrider', 'Victory', 'Cobra', 'Fang', 'Vegas',
+            'Cylon', 'Bengal', 'Falcon'],
+    'Escort': ['Saber', 'Knight', 'Shield', 'Guardian', 'Lancer', 'Pistol', 'Razor', 'Spear', 'Bullet',
+               'Ghost', 'Banshee', 'Bobcat'],
+    'SEAD': ['Weasel', 'Wild', 'Stinger', 'Venom', 'Brat', 'Harley', 'Psycho', 'Tiger', 'Ringo', 'Sluggo',
+             'Tron', 'Zapper'],
+    'DEAD': ['Reaper', 'Hammer', 'Maul', 'Anvil', 'Axe', 'Brutus', 'Havoc', 'Doom', 'Crunch', 'Digger'],
+    'Strike': ['Iron', 'Raider', 'Rocket', 'Brick', 'Dice', 'Pecos', 'Gamble', 'Sword', 'Dude', 'Chief',
+               'Thunder', 'Bolt'],
+    'CAS': ['Hawg', 'Boar', 'Tusk', 'Cannon', 'Bronco', 'Duster', 'Warthog', 'Devil', 'Bulldog', 'Death', 'Cuda'],
+    'Recon': ['Nail', 'Covey', 'Misty', 'Snoop', 'Hoover', 'Topcat', 'Pinyon', 'Argus', 'Aspen', 'Cobalt'],
+    'Logistics': ['Herky', 'Reach', 'Boxcar', 'Atlas', 'Hook', 'Pegasus', 'Workhorse', 'Mover', 'Outlaw',
+                  'Summit', 'Camel', 'Wombat'],
+    'CSAR': ['Jolly', 'Pedro', 'Sandy', 'King', 'Kingfish', 'Dustoff', 'Fever', 'Tarzan', 'Angel', 'Pararescue'],
+    'Attack helicopters': ['Apache', 'Gunslinger', 'Palehorse', 'Gunfighter', 'Scarface', 'Vengeance',
+                           'Mongoose', 'Crazyhorse', 'Bootleg', 'Sioux'],
+    'GCI': ['Red Crown', 'Chalice', 'Disco', 'Bandsaw', 'Sentry', 'Goliath', 'Showtime', 'Baron', 'Scout',
+            'Checkmate', 'Backstop', 'Watchdog'],
+}
+#: Tasking names that mean the same pool.
+POOL_ALIASES = {'logi': 'Logistics', 'logistic': 'Logistics', 'awacs': 'GCI'}
+#: A helicopter flight with one of these primary roles is an attack-helicopter flight.
+ROTARY_COMBAT = {'cas', 'dead', 'escort', 'recon'}
+
+
+def pools_of(configured: Optional[dict]) -> dict[str, list[str]]:
+    """The default pools with the yaml's lists laid over them, by role."""
+    out = {k: list(v) for k, v in DEFAULT_POOLS.items()}
+    for role, names in (configured or {}).items():
+        names = [str(n).strip() for n in (names or []) if str(n).strip()]
+        if names:
+            match = next((k for k in out if k.casefold() == str(role).casefold()), str(role))
+            out[match] = names
+    return out
+
+
+def pool_for(primary: str, rotary: bool, pools: dict[str, list[str]]) -> list[str]:
+    """The callsigns a flight with this primary role draws from; [] if none."""
+    by_key = {k.casefold(): v for k, v in pools.items()}
+    key = str(primary).casefold()
+    if rotary and key in ROTARY_COMBAT and by_key.get('attack helicopters'):
+        return by_key['attack helicopters']
+    key = POOL_ALIASES.get(key, primary).casefold()
+    return list(by_key.get(key) or [])
+
+
+def next_number(name: str, used: Iterable[tuple[str, int]]) -> int:
+    """The first flight number not yet used with this name in the event."""
+    taken = {n for c, n in used if c.casefold() == name.casefold()}
+    number = 1
+    while number in taken:
+        number += 1
+    return number
+
+
+def draw_callsign(pool: list[str], used: Iterable[tuple[str, int]],
+                  rng: random.Random = random) -> Optional[tuple[str, int]]:
+    """A random name no flight in the event uses yet, numbered 1; once every
+    name is taken, a random name with its next number. None for an empty pool."""
+    if not pool:
+        return None
+    used = list(used)
+    names = {c.casefold() for c, _ in used}
+    fresh = [n for n in pool if n.casefold() not in names]
+    name = rng.choice(fresh or pool)
+    return name, next_number(name, used)
+
+
+@dataclass
+class Seat:
+    seat: int
+    discord_id: int
+    name: str
+    aircraft: str
+
+
+@dataclass
+class Flight:
+    id: int
+    taskings: list[str]
+    primary: str
+    callsign: str
+    number: int
+    similar: bool
+    seats: list[Seat] = field(default_factory=list)
+
+    @property
+    def lead(self) -> Optional[Seat]:
+        return next((s for s in sorted(self.seats, key=lambda s: s.seat)), None)
+
+    @property
+    def aircraft(self) -> Optional[str]:
+        """The type a Similar flight takes: its lead's."""
+        return self.lead.aircraft if self.lead else None
+
+    @property
+    def open(self) -> int:
+        return MAX_SEATS - len(self.seats)
+
+    @property
+    def roles(self) -> list[str]:
+        """Taskings with the primary role first."""
+        return [self.primary] + [x for x in self.taskings if x != self.primary]
+
+    def has(self, discord_id: int) -> bool:
+        return any(s.discord_id == discord_id for s in self.seats)
+
+    def title(self) -> str:
+        kind = f"{self.aircraft} only" if self.similar and self.aircraft else ('mixed' if not self.similar else '')
+        return ' · '.join(x for x in (f"{self.callsign} {self.number}", '/'.join(self.roles), kind) if x)
+
+
+def joinable_aircraft(flight: Flight, mine: Iterable[str], t: Tasking,
+                      capabilities: Optional[dict]) -> list[str]:
+    """Which of a pilot's aircraft may take a seat: in a Similar flight only
+    the lead's type, and in any flight an aircraft that can fly at least one
+    of its taskings."""
+    out = []
+    for aircraft in mine:
+        if flight.similar and flight.aircraft and aircraft != flight.aircraft:
+            continue
+        if set(taskings_for(aircraft, t, capabilities)) & set(flight.taskings):
+            out.append(aircraft)
+    return out
+
+
+def seat_for(flight: Flight, aircraft: str) -> Optional[int]:
+    """The free seat to give an aircraft: one type per element where possible
+    (1-1/1-2, 1-3/1-4), so in a mixed four-ship each element lead flies the
+    same jet as its wingman. None when the flight is full."""
+    taken = {s.seat: s.aircraft for s in flight.seats}
+    free = [n for n in range(1, MAX_SEATS + 1) if n not in taken]
+    if not free:
+        return None
+
+    def score(n: int) -> tuple[int, int]:
+        partner = n + 1 if n % 2 else n - 1
+        if partner not in taken:
+            return 1, n                          # an empty element
+        return (0 if taken[partner] == aircraft else 2), n
+    return min(free, key=score)
+
+
+def flight_text(f: Flight, t: Tasking, capabilities: Optional[dict], markers: dict) -> str:
+    """One flight's seats: '1-1 ★ Red — F-16C', the part a seat flies when it
+    can't fly them all ('— JF-17 [CAP]'), then the open seats."""
+    lines = []
+    for s in sorted(f.seats, key=lambda s: s.seat):
+        text = f"{f.number}-{s.seat} " + (f"{markers['winglead']} " if s.seat == 1 else '') + s.name
+        if not f.similar:
+            text += f" — {s.aircraft}"
+        able = [x for x in f.roles if x in taskings_for(s.aircraft, t, capabilities)]
+        if able and len(able) < len(f.roles):
+            text += f" [{'/'.join(able)}]"
+        lines.append(text)
+    if f.open:
+        lines.append(f"*{f.open} open*")
+    return clip('\n'.join(lines), FIELD_VALUE_MAX)
+
+
+def flight_line(f: Flight, markers: dict) -> str:
+    """The compact form, when the post runs out of fields."""
+    lead = f.lead.name if f.lead else '—'
+    return f"**{f.title()}** · {markers['winglead']} {lead} · {len(f.seats)}/{MAX_SEATS}"
+
+
+def packages(t: Tasking, flights: list[Flight], capabilities: Optional[dict], markers: dict,
+             as_fields: int) -> list[tuple[str, str, bool]]:
+    """The Packages section: a heading, then `as_fields` flights as their own
+    columns and any others one line each."""
+    taken = sum(len(f.seats) for f in flights)
+    head = (f"Packages ({len(flights)} flight{'s' if len(flights) != 1 else ''} · {taken} seat{'s' if taken != 1 else ''} taken · "
+            f"{sum(f.open for f in flights)} open)") if flights else "Packages"
+    out = [(head, '\u200b' if flights else "No flights yet: **Create flight** to start one.", False)]
+    for f in flights[:as_fields]:
+        out.append((clip(f.title(), 256), flight_text(f, t, capabilities, markers), True))
+    rest = flights[as_fields:]
+    if rest:
+        out.append(('More flights', clip('\n'.join(flight_line(f, markers) for f in rest), FIELD_VALUE_MAX), False))
+    if flights:
+        out.append(BREAK)
+    return out
+
+
+def fields(t: Tasking, pilots: Iterable[Pilot], flights: Iterable[Flight], markers: dict,
+           intel: list[tuple[str, str]], capabilities: Optional[dict] = None) -> list[tuple[str, str, bool]]:
+    """(name, value, inline) for every field, in display order, within Discord's limits.
+    Flights get columns of their own while the post has fields to spare."""
+    flights = list(flights)
+    for shown in range(len(flights), -1, -1):
+        out = _fields(t, pilots, flights, markers, intel, capabilities, shown)
+        if len(out) <= FIELDS_MAX:
+            return out
+    # Still too many: drop the least important (the end) first, legend kept.
+    return out[:FIELDS_MAX - 1] + [out[-1]]
+
+
+def _fields(t: Tasking, pilots: Iterable[Pilot], flights: list[Flight], markers: dict,
+            intel: list[tuple[str, str]], capabilities: Optional[dict], shown: int) -> list[tuple[str, str, bool]]:
     markers = markers_of(markers)
     pilots = list(pilots)
     active = [p for p in pilots if not p.declined]
@@ -233,17 +440,15 @@ def fields(t: Tasking, pilots: Iterable[Pilot], leads: dict[str, int], markers: 
         out.append(('Map', t.map, False))
     if t.missions:
         out.append(('Missions', clip(' • '.join(t.missions), FIELD_VALUE_MAX), False))
-    if t.taskings:
-        lead_lines = [f"{task}: " + next((p.name for p in active if leads.get(task) == p.discord_id), '—')
-                      for task in t.taskings]
-        out.append((f"Taskings / Winglead {markers['winglead']}", column(lead_lines), False))
+    if t.taskings or flights:
+        out += packages(t, flights, capabilities, markers, shown)
 
     # Fixed wing, then rotary wing, each group on its own rows. Unused
     # aircraft are skipped to keep the embed under 25 fields.
     for group in (t.fixed_wing, t.rotary_wing):
         flown = False
         for role in group:
-            names = [BULLET + label(p, markers, leads, role) for p in active if role in p.roles]
+            names = [BULLET + label(p, markers, role) for p in active if role in p.roles]
             if names:
                 out.append((f"{role} ({len(names)})", column(names), True))
                 flown = True
@@ -251,7 +456,7 @@ def fields(t: Tasking, pilots: Iterable[Pilot], leads: dict[str, int], markers: 
             out.append(BREAK)
     # Support roles always show, as on the original board.
     for role in SUPPORT_ROLES:
-        names = [BULLET + label(p, markers, leads, role) for p in active if role in p.roles]
+        names = [BULLET + label(p, markers, role) for p in active if role in p.roles]
         out.append((f"{role} ({len(names)})", column(names), True))
 
     unsure = [p.name for p in active if p.unsure]
@@ -263,11 +468,7 @@ def fields(t: Tasking, pilots: Iterable[Pilot], leads: dict[str, int], markers: 
     if intel:
         out.append(('Intel', clip('\n'.join(f"[{n}]({u})" for n, u in intel), FIELD_VALUE_MAX), False))
     out.append(('\u200b', f"{markers['unsure']} = Unsure, {markers['multiple']} = Multiple roles, "
-                    f"{markers['winglead']} = Winglead", False))
-
-    # Keep inside 25 fields: drop the least important (the end) first.
-    if len(out) > FIELDS_MAX:
-        out = out[:FIELDS_MAX - 1] + [out[-1]]
+                    f"{markers['winglead']} = Flight lead", False))
     return out
 
 

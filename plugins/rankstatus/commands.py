@@ -18,6 +18,8 @@ from .ranks import (
     format_decimal,
     format_playtime,
     get_rank_progress,
+    last_seen_text,
+    qualification_line,
     progress_bar,
     SPACER,
 )
@@ -70,6 +72,38 @@ class RankStatus(Plugin):
                     ORDER BY last_granted DESC, a.name
                 """, (ucid,))
                 return await cursor.fetchall()
+
+    async def get_qualifications(self, ucid: str) -> list[dict]:
+        """The pilot's Logbook qualifications with their dates, current first,
+        then expired; newest first within each."""
+        async with self.apool.connection() as conn:
+            async with conn.cursor(row_factory=dict_row) as cursor:
+                await cursor.execute("""
+                    SELECT q.name, pq.granted_at, pq.expires_at
+                    FROM logbook_pilot_qualifications pq
+                    JOIN logbook_qualifications q ON q.id = pq.qualification_id
+                    WHERE pq.player_ucid = %s
+                    ORDER BY (pq.expires_at IS NOT NULL AND pq.expires_at < (now() AT TIME ZONE 'utc')),
+                             pq.granted_at DESC, q.name
+                """, (ucid,))
+                return await cursor.fetchall()
+
+    async def get_presence(self, member: discord.abc.User, ucid: str) -> tuple[Optional[object], Optional[str]]:
+        """(last time seen on our servers, the server they're on right now).
+        Across every DCS account linked to this Discord user."""
+        async with self.apool.connection() as conn:
+            cursor = await conn.execute("""
+                SELECT ucid, last_seen FROM players
+                WHERE ucid = %s OR (discord_id = %s AND discord_id > 0)
+            """, (ucid, member.id))
+            rows = await cursor.fetchall()
+        ucids = {row[0] for row in rows} | {ucid}
+        seen = [row[1] for row in rows if row[1] is not None]
+        for server in self.bot.servers.values():
+            for linked in ucids:
+                if server.get_player(ucid=linked):
+                    return (max(seen) if seen else None), server.name
+        return (max(seen) if seen else None), None
 
     async def get_campaign_combat_stats(self, campaign_id: int, ucid: str) -> dict:
         async with self.apool.connection() as conn:
@@ -345,11 +379,15 @@ class RankStatus(Plugin):
         can_view_private = is_self or utils.check_roles(
             self.bot.roles.get('DCS Admin', []), interaction.user)
 
-        awards, combat, squadrons = await asyncio.gather(
+        awards, combat, squadrons, qualifications = await asyncio.gather(
             self.get_awards(ucid),
             self.get_campaign_combat_stats(campaign['id'], ucid),
-            self.get_squadrons(ucid)
+            self.get_squadrons(ucid),
+            self.get_optional_data('Logbook qualifications', self.get_qualifications(ucid))
         )
+        # When they were last on our servers is the pilot's own business:
+        # only they and the admins see it.
+        presence = await self.get_presence(member, ucid) if can_view_private else None
 
         penalty = fk_credit_loss = hardcore = None
         if can_view_private and 'punishment' in self.bot.plugins:
@@ -455,6 +493,17 @@ class RankStatus(Plugin):
                 profile_lines.append(_('⚠️ Revoked for the current session'))
         embed.add_field(name=_('🛡️ Pilot Profile'), value='\n'.join(profile_lines), inline=True)
 
+        # Private sections (last seen, discipline). In a private reply they
+        # stay on the card; in a public one they'd show to the channel, so
+        # they go in a second message only the viewer sees.
+        private: list[tuple[str, str]] = []
+        if presence is not None:
+            last_seen, online_on = presence
+            private.append((
+                _('🕓 Last on our servers'),
+                _('🟢 Online now on **{server}**').format(server=online_on) if online_on
+                else last_seen_text(last_seen)))
+
         if penalty is not None:
             discipline_lines = [
                 _('**Current penalty points:** {points}').format(
@@ -467,7 +516,22 @@ class RankStatus(Plugin):
                         credits=fk_credit_loss)
                 )
                 discipline_lines.append(_('*Matched from recorded punishment reasons.*'))
-            embed.add_field(name=_('⚠️ Discipline'), value='\n'.join(discipline_lines), inline=False)
+            private.append((_('⚠️ Discipline'), '\n'.join(discipline_lines)))
+        if ephemeral:
+            for name, value in private:
+                embed.add_field(name=name, value=value, inline=False)
+
+        if qualifications:
+            lines, value = [qualification_line(q['name'], q['granted_at'], q['expires_at'])
+                            for q in qualifications], ''
+            for shown, line in enumerate(lines):
+                candidate = value + ('\n' if value else '') + line
+                if len(candidate) > 1000:
+                    value += _('\n*…and {remaining} more*').format(remaining=len(lines) - shown)
+                    break
+                value = candidate
+            embed.add_field(name=_('🎓 Qualifications ({count})').format(count=len(qualifications)),
+                            value=value, inline=False)
 
         total_awards = sum(int(award['count']) for award in awards)
         if awards:
@@ -530,12 +594,18 @@ class RankStatus(Plugin):
 
         embed.set_footer(text=_(
             'Rank, combat data and airframes use the selected campaign. '
-            'Squadron, penalties and Hardcore are current; awards are Logbook totals.'
-        ))
+            'Squadron, penalties and Hardcore are current; qualifications and awards are from the Logbook.'
+        ) + (_(' Last seen and discipline are shown only to you and the admins.') if private else ''))
         if file:
             await send_message(embed=embed, file=file)
         else:
             await send_message(embed=embed)
+        if private and not ephemeral:
+            only_you = discord.Embed(title=_('Pilot Status — only you can see this'), color=discord.Color.dark_grey())
+            only_you.set_author(name=member.display_name, icon_url=member.display_avatar.url)
+            for name, value in private:
+                only_you.add_field(name=name, value=value, inline=False)
+            await interaction.followup.send(embed=only_you, ephemeral=True)
 
 
 async def setup(bot: DCSServerBot):

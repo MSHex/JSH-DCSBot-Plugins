@@ -63,7 +63,7 @@ loose list per aircraft. The flight lead **replaces** the per-tasking winglead.
 | --- | --- |
 | More than one flight per pilot per event? | **Yes.** A pilot flying more than one module in the mission can be in a flight for each. One seat per flight. |
 | Who creates flights? | **Anyone.** |
-| Callsigns | **From the pool only**, no free text, and **drawn at random** by the bot, not picked. |
+| Callsigns | **From the pool only**, no free text. How they're chosen is a yaml setting, `callsigns: random` (default, the bot draws one) or `callsigns: pick` (the creator chooses from the pool). |
 | Does a 1-ship count? | **Yes, for now.** |
 | Keep the winglead per tasking? | **No.** The flight lead replaces it: the Winglead button, the "Taskings / Winglead" field and `jsh_tasking_leads` go. |
 | Multirole flights? | **Yes.** The creator picks the flight's tasking(s), one or several. |
@@ -126,9 +126,14 @@ The aircraft columns underneath stay as they are.
 - **Create a flight** (anyone):
   1. Pick the flight's tasking(s), only ones your aircraft can fly.
   2. Pick its **primary role**, one of those taskings (skipped if there's only one).
-  3. **Similar** or **Dissimilar**, then Submit.
-  4. The bot **draws the callsign at random** from the primary role's pool
-     and shows it in the reply (`You lead Weasel 1`). You're seat 1,
+  3. **Similar** or **Dissimilar**.
+  4. The callsign, by the yaml's `callsigns:` setting:
+     - `random` (default): the bot draws one from the primary role's pool
+       after Submit and shows it in the reply (`You lead Weasel 1`).
+     - `pick`: a menu of the primary role's pool, with names already used
+       in this event marked; the next free number is added. Then Submit.
+
+  You're seat 1,
   the flight lead, with the aircraft you chose for it.
 - **Join a flight**: a menu of flights with open seats that your aircraft can
   fly (a Similar flight only appears to pilots signed up with its type); join the first free seat. You can be in several flights per event
@@ -180,7 +185,19 @@ the screened-out list below.
   SEAD, CAS and the like.
 - **Crude ones** (some real callsigns are).
 
-**The draw.** A random name from the primary role's pool that no other flight
+**Setting.**
+
+```yaml
+DEFAULT:
+  flights:
+    callsigns: random   # random (default) | pick
+```
+
+Either way the name comes from the primary role's pool, so both pools and
+screening apply unchanged. With `pick`, a name another flight in the event
+already uses still works, getting the next number (`Weasel 2`).
+
+**The draw** (`random`). A random name from the primary role's pool that no other flight
 in this event uses yet, numbered 1 (`Weasel 1`). Once every name in the pool
 is taken, a random name again with the next free number (`Weasel 2`), so it
 never runs out and needs no fallback list. The callsign is fixed once drawn:

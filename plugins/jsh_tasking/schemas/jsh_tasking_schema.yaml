@@ -162,7 +162,7 @@ mapping:
       missions:
         type: seq
         nullable: false
-        desc: Missions /tasking choose offers (max 25).
+        desc: Mission names added on first start if missing. Missions are then managed in Discord with /tasking-mission (add, edit, remove); /tasking choose offers them (max 25).
         example: "[Black Horse 02]"
         sequence:
           - type: str

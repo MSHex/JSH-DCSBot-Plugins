@@ -350,3 +350,33 @@ class TestMulticrew:
     def test_full_at_four_aircraft(self):
         f = flight(seats=[(n, n, 'x', 'F-16C') for n in range(1, 5)])
         assert model.joinable_aircraft(f, ['F-16C'], EVENT, CAPS) == []
+
+    def test_a_closed_aircraft_takes_no_crew(self):
+        f = flight(seats=[(1, 1, 'Curse', 'AH-64D Pilot')], taskings=('CAS',), primary='CAS', callsign='Apache')
+        f.seats[0].closed = True
+        assert model.seat_for(f, 'AH-64D CPG') == 2                     # not into Curse's closed AH-64D
+        assert model.flight_text(f, EVENT, CAPS, model.markers_of(None)).startswith(
+            '1-1 ★ Curse (Pilot) · *crew closed*')                       # instead of "CPG open"
+
+
+class TestRadio:
+    def test_formats(self):
+        assert model.parse_radio('251') == '251.000 MHz'
+        assert model.parse_radio('251,5') == '251.500 MHz'
+        assert model.parse_radio('38.5mhz') == '38.500 MHz'
+        assert model.parse_radio('251.000 MHz') == '251.000 MHz'
+        assert model.parse_radio('12 CH') == '12 CH' and model.parse_radio('ch 7') == '7 CH'
+        assert model.parse_radio('12') == '12 CH'                        # two digits: a channel
+        assert model.parse_radio('  ') == ''                             # clears it
+
+    def test_refused(self):
+        import pytest
+        for bad in ('251.0000', '500 MHz', '0 CH', '100 CH', 'Texaco', '251.000 MHz!'):
+            with pytest.raises(ValueError):
+                model.parse_radio(bad)
+
+    def test_on_the_post(self):
+        f = flight(seats=[(1, 1, 'Red', 'F-16C')])
+        f.radio = '251.000 MHz'
+        assert model.flight_text(f, EVENT, CAPS, model.markers_of(None)).startswith('Radio: **251.000 MHz**\n1-1 ★ Red')
+        assert model.flight_line(f, model.markers_of(None)).endswith(' · 251.000 MHz')

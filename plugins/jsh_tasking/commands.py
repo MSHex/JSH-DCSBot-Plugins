@@ -282,8 +282,9 @@ class Tasking(Plugin):
             pilots = [model.Pilot(r['discord_id'], r['name'], {role: list(t or []) for role, t in r['roles']},
                                   r['tentative'], r['declined']) for r in await cur.fetchall()]
             cur = await conn.cursor(row_factory=dict_row).execute("""
-                SELECT f.id, f.taskings, f.primary_role, f.callsign, f.number, f.same_type,
-                       COALESCE(json_agg(json_build_array(s.seat, s.discord_id, p.name, s.aircraft, s.position)
+                SELECT f.id, f.taskings, f.primary_role, f.callsign, f.number, f.same_type, f.radio,
+                       COALESCE(json_agg(json_build_array(s.seat, s.discord_id, p.name, s.aircraft, s.position,
+                                                          s.closed)
                                          ORDER BY s.seat, s.position) FILTER (WHERE s.seat IS NOT NULL),
                                 '[]') AS seats
                 FROM jsh_tasking_flights f
@@ -294,8 +295,9 @@ class Tasking(Plugin):
                 GROUP BY f.id ORDER BY f.id""", {'w': week, 'e': event})
             flights = [model.Flight(r['id'], list(r['taskings'] or []), r['primary_role'], r['callsign'],
                                     r["number"], r["same_type"],
-                                    [model.Seat(int(a), int(b), c or str(b), d, e or '') for a, b, c, d, e in r['seats']],
-                                    multicrew=mc)
+                                    [model.Seat(int(a), int(b), c or str(b), d, e or '', bool(g))
+                                     for a, b, c, d, e, g in r['seats']],
+                                    multicrew=mc, radio=r['radio'] or '')
                        for r in await cur.fetchall()]
         return pilots, flights
 
@@ -579,6 +581,71 @@ class Tasking(Plugin):
         await self.refresh(event)
         await interaction.followup.send(("Left." if flight_ids else "Nothing left.") + self.crew_note(crew),
                                         ephemeral=True)
+
+    def crew_seat(self, flight: model.Flight, uid: int, t: model.Tasking) -> Optional[model.Seat]:
+        """The seat `uid` pilots in this flight, if it's an aircraft with crew positions."""
+        mine = next((s for s in flight.seats if s.discord_id == uid and s.position.casefold() == 'pilot'), None)
+        if mine and len(model.crew_positions(flight.type_of(mine), t, flight.multicrew)) > 1:
+            return mine
+        return None
+
+    async def flight_settings(self, interaction: discord.Interaction, event: str) -> None:
+        await interaction.response.defer(ephemeral=True)
+        t, me, flights, _ = await self.current(event, interaction.user.id)
+        admin = self.is_admin(interaction.user)
+        mine = [f for f in flights if (me and f.has(me.discord_id)) or admin]
+        if not mine:
+            await interaction.followup.send("You're not in a flight.", ephemeral=True)
+            return
+        view = FlightSettingsView(self, event, t, mine[:25], interaction.user.id, admin)
+        await interaction.followup.send(view.text(), ephemeral=True, view=view)
+
+    async def set_radio(self, interaction: discord.Interaction, event: str, flight_id: int, text: str) -> None:
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True)
+        try:
+            radio = model.parse_radio(text)
+        except ValueError as ex:
+            await interaction.followup.send(f"Radio not changed: {ex}.", ephemeral=True)
+            return
+        _, _, flights, _ = await self.current(event, interaction.user.id)
+        flight = next((f for f in flights if f.id == flight_id), None)
+        if not flight:
+            await interaction.followup.send("That flight is gone.", ephemeral=True)
+            return
+        if not ((flight.lead and flight.lead.discord_id == interaction.user.id) or self.is_admin(interaction.user)):
+            await interaction.followup.send("Only the flight lead sets the radio.", ephemeral=True)
+            return
+        async with self.apool.connection() as conn:
+            await conn.execute("UPDATE jsh_tasking_flights SET radio = %(r)s WHERE id = %(f)s",
+                               {'r': radio, 'f': flight_id})
+        await self.refresh(event)
+        await interaction.followup.send(f"{flight.callsign} {flight.number} radio: **{radio}**." if radio
+                                        else f"{flight.callsign} {flight.number} radio cleared.", ephemeral=True)
+
+    async def set_closed(self, interaction: discord.Interaction, event: str, flight_id: int, closed: bool) -> None:
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True)
+        t, _, flights, _ = await self.current(event, interaction.user.id)
+        flight = next((f for f in flights if f.id == flight_id), None)
+        seat = self.crew_seat(flight, interaction.user.id, t) if flight else None
+        if not seat:
+            await interaction.followup.send("Only the pilot of a multicrew aircraft can open or close it.",
+                                            ephemeral=True)
+            return
+        others = [c for c in flight.slots[seat.seat] if c.discord_id != interaction.user.id]
+        if closed and others:
+            await interaction.followup.send(f"{', '.join(c.name for c in others)} already crew(s) your "
+                                            f"{flight.type_of(seat)}; they'd have to leave first.", ephemeral=True)
+            return
+        async with self.apool.connection() as conn:
+            await conn.execute("UPDATE jsh_tasking_flight_seats SET closed = %(c)s "
+                               "WHERE flight_id = %(f)s AND discord_id = %(u)s",
+                               {'c': closed, 'f': flight_id, 'u': interaction.user.id})
+        await self.refresh(event)
+        await interaction.followup.send(
+            f"Your {flight.type_of(seat)} in {flight.callsign} {flight.number} is "
+            + ("**closed**: no human crew can join it." if closed else "**open** to crew again."), ephemeral=True)
 
     async def signup(self, interaction: discord.Interaction, event: str, action: str, value=None) -> None:
         if not interaction.response.is_done():
@@ -1162,7 +1229,8 @@ class TaskingView(discord.ui.View):
         for key, label, style, handler in (
                 ('flight_create', 'Create flight', discord.ButtonStyle.primary, plugin.flight_creator),
                 ('flight_join', 'Join flight', discord.ButtonStyle.primary, plugin.flight_joiner),
-                ('flight_leave', 'Leave flight', discord.ButtonStyle.secondary, plugin.flight_leaver)):
+                ('flight_leave', 'Leave flight', discord.ButtonStyle.secondary, plugin.flight_leaver),
+                ('flight_settings', 'Flight settings', discord.ButtonStyle.secondary, plugin.flight_settings)):
             button = discord.ui.Button(custom_id=cid + key, label=label, style=style, row=0)
             button.callback = (lambda h: (lambda i: h(i, event)))(handler)
             self.add_item(button)
@@ -1432,6 +1500,75 @@ class JoinFlightView(discord.ui.View):
             self.stop()
         submit.callback = done
         self.add_item(submit)
+
+
+class RadioModal(discord.ui.Modal, title='Intraflight radio'):
+    def __init__(self, plugin: Tasking, event: str, flight: model.Flight):
+        super().__init__()
+        self.plugin, self.event, self.flight_id = plugin, event, flight.id
+        self.radio = discord.ui.TextInput(label=f'{flight.callsign} {flight.number} radio (empty clears)',
+                                          placeholder='251.000 MHz  or  12 CH', required=False,
+                                          max_length=model.RADIO_MAX, default=flight.radio or None)
+        self.add_item(self.radio)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        await self.plugin.set_radio(interaction, self.event, self.flight_id, self.radio.value)
+
+
+class FlightSettingsView(discord.ui.View):
+    """Your flights; for the chosen one, its radio (the lead) and opening or
+    closing your aircraft to crew (a multicrew aircraft's pilot)."""
+
+    def __init__(self, plugin: Tasking, event: str, t: model.Tasking, flights: list[model.Flight],
+                 uid: int, admin: bool, flight_id: Optional[int] = None):
+        super().__init__(timeout=600)
+        self.plugin, self.event, self.t, self.flights, self.uid, self.admin = plugin, event, t, flights, uid, admin
+        self.flight = next((f for f in flights if f.id == flight_id), flights[0] if len(flights) == 1 else None)
+        self.actions = 0
+        if len(flights) > 1:
+            menu = discord.ui.Select(placeholder='Flight', min_values=0, max_values=1, row=0, options=[
+                discord.SelectOption(label=f.title()[:100], value=str(f.id),
+                                     default=bool(self.flight and f.id == self.flight.id)) for f in flights])
+
+            async def picked(interaction: discord.Interaction):
+                fid = int(menu.values[0]) if menu.values else None
+                view = FlightSettingsView(plugin, event, t, flights, uid, admin, fid)
+                await interaction.response.edit_message(content=view.text(), view=view)
+                self.stop()
+            menu.callback = picked
+            self.add_item(menu)
+        f = self.flight
+        if f and ((f.lead and f.lead.discord_id == uid) or admin):
+            radio = discord.ui.Button(label='Set radio', style=discord.ButtonStyle.primary, row=1)
+
+            async def ask(interaction: discord.Interaction):
+                await interaction.response.send_modal(RadioModal(plugin, event, f))
+            radio.callback = ask
+            self.add_item(radio)
+            self.actions += 1
+        seat = plugin.crew_seat(f, uid, t) if f else None
+        if seat:
+            toggle = discord.ui.Button(label='Open to crew' if seat.closed else 'Close to crew',
+                                       style=discord.ButtonStyle.secondary, row=1)
+
+            async def flip(interaction: discord.Interaction):
+                await interaction.response.edit_message(content="Saving…", view=None)
+                await plugin.set_closed(interaction, event, f.id, not seat.closed)
+                self.stop()
+            toggle.callback = flip
+            self.add_item(toggle)
+            self.actions += 1
+
+    def text(self) -> str:
+        f = self.flight
+        if not f:
+            return "Pick a flight."
+        lines = [f"**{f.title()}**", f"Radio: {f.radio or 'not set'}"]
+        if not self.actions:
+            lines.append("Only the flight lead sets the radio; only a multicrew aircraft's pilot opens or "
+                         "closes it.")
+        return '\n'.join(lines)
 
 
 class LeaveFlightView(discord.ui.View):

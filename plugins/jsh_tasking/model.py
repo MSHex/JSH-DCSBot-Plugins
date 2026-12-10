@@ -331,6 +331,7 @@ class Seat:
     name: str
     aircraft: str                       # the module signed up with, e.g. "AH-64D CPG"
     position: str = ''                  # "" for a single-seater
+    closed: bool = False                # a pilot who flies without a human back-seater
 
 
 @dataclass
@@ -343,6 +344,7 @@ class Flight:
     similar: bool
     seats: list[Seat] = field(default_factory=list)
     multicrew: Optional[dict] = None
+    radio: str = ''                     # intraflight frequency or channel, set by the lead
 
     def type_of(self, s: Seat) -> str:
         return crew_of(s.aircraft, self.multicrew)[0]
@@ -386,6 +388,34 @@ class Flight:
         return ' · '.join(x for x in (f"{self.callsign} {self.number}", '/'.join(self.roles), kind) if x)
 
 
+#: The longest radio entry: "251.000 MHz".
+RADIO_MAX = 11
+
+
+def parse_radio(text: str) -> str:
+    """
+    A flight's intraflight radio, tidied: a frequency as '251.000 MHz'
+    (30-400 MHz, up to three decimals) or a channel as '12 CH' (1-99).
+    '' clears it. Raises ValueError for anything else.
+    """
+    import re
+    raw = (text or '').strip()
+    if not raw:
+        return ''
+    if len(raw) > RADIO_MAX:
+        raise ValueError(f"at most {RADIO_MAX} characters, like 251.000 MHz or 12 CH")
+    m = re.fullmatch(r'(?i)(\d{2,3})(?:[.,](\d{1,3}))?\s*(?:mhz)?', raw)
+    if m and ('.' in raw or ',' in raw or 'mhz' in raw.lower() or len(m.group(1)) == 3):
+        whole, frac = int(m.group(1)), (m.group(2) or '').ljust(3, '0')
+        if not 30 <= whole + int(frac) / 1000 <= 400:
+            raise ValueError("a frequency between 30.000 and 400.000 MHz")
+        return f"{whole}.{frac} MHz"
+    m = re.fullmatch(r'(?i)(?:ch(?:an(?:nel)?)?\s*)?(\d{1,2})\s*(?:ch)?', raw)
+    if m and 1 <= int(m.group(1)) <= 99:
+        return f"{int(m.group(1))} CH"
+    raise ValueError("a frequency like 251.000 MHz, or a channel like 12 CH")
+
+
 def joinable_aircraft(flight: Flight, mine: Iterable[str], t: Tasking,
                       capabilities: Optional[dict], multicrew: Optional[dict] = None) -> list[str]:
     """Which of a pilot's aircraft may take a place: in a Similar flight only
@@ -413,7 +443,8 @@ def seat_for(flight: Flight, module: str, multicrew: Optional[dict] = None) -> O
     slots = flight.slots
     if position:
         for n, crew in slots.items():
-            if flight.type_of(crew[0]) == base and position not in {c.position for c in crew}:
+            if (flight.type_of(crew[0]) == base and position not in {c.position for c in crew}
+                    and not any(c.closed for c in crew)):
                 return n
     taken = {n: flight.type_of(crew[0]) for n, crew in slots.items()}
     free = [n for n in range(1, MAX_SEATS + 1) if n not in taken]
@@ -433,7 +464,7 @@ def flight_text(f: Flight, t: Tasking, capabilities: Optional[dict], markers: di
     aircraft as '1-1 ★ Curse (Pilot) · Fred (CPG) — AH-64D', with a crew
     position nobody has taken shown open; the part an aircraft flies when it
     can't fly them all ('— JF-17 [CAP]'); then the open seats."""
-    lines = []
+    lines = [f"Radio: **{f.radio}**"] if f.radio else []
     lead = f.lead
     for n, crew in f.slots.items():
         base = f.type_of(crew[0])
@@ -444,7 +475,9 @@ def flight_text(f: Flight, t: Tasking, capabilities: Optional[dict], markers: di
             names.append((f"{markers['winglead']} " if c is lead else '') + c.name
                          + (f" ({c.position})" if c.position else ''))
         missing = [p for p in crew_positions(base, t, f.multicrew) if p not in {c.position for c in crew}]
-        if crew[0].position:
+        if any(c.closed for c in crew):
+            names.append('*crew closed*')
+        elif crew[0].position:
             names += [f"*{p} open*" for p in missing]
         text = f"{f.number}-{n} " + ' · '.join(names)
         if not f.similar:
@@ -464,7 +497,8 @@ def flight_text(f: Flight, t: Tasking, capabilities: Optional[dict], markers: di
 def flight_line(f: Flight, markers: dict) -> str:
     """The compact form, when the post runs out of fields."""
     lead = f.lead.name if f.lead else '—'
-    return f"**{f.title()}** · {markers['winglead']} {lead} · {len(f.slots)}/{MAX_SEATS}"
+    return (f"**{f.title()}** · {markers['winglead']} {lead} · {len(f.slots)}/{MAX_SEATS}"
+            + (f" · {f.radio}" if f.radio else ''))
 
 
 def packages(t: Tasking, flights: list[Flight], capabilities: Optional[dict], markers: dict,

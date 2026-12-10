@@ -600,6 +600,58 @@ async def main():
     check(int(psql("SELECT count(*) FROM jsh_tasking_flight_seats;").strip()) == 4
           and int(psql("SELECT count(DISTINCT seat) FROM jsh_tasking_flight_seats;").strip()) == 2,
           "stored as 4 crew in 2 aircraft seats")
+    print('\n4c. flight settings: radio (lead) and closing an aircraft to crew (its pilot)')
+
+    async def settings(uid, who):
+        it = Interaction(uid, who)
+        await click(post(channel, 'friday').view, 'flight_settings', it)
+        return it.last_view(), said(it)
+
+    view, _ = await settings(6, 'Goku')
+    labels = [c.label for c in view.children if c.label]
+    check('Set radio' not in labels and 'Close to crew' in labels,
+          f"Goku isn't the lead (no radio) but pilots an AH-64D (can close it) ({labels})")
+    view, _ = await settings(1, 'Curse')
+    ask = Interaction(1, 'Curse')
+    await click(view, 'Set radio', ask)
+    ask.modal.radio.value = '251,5'
+    told = Interaction(1, 'Curse')
+    await ask.modal.on_submit(told)
+    check(packages().get(title, '').startswith('Radio: **251.500 MHz**\n1-1 ★ Curse') and '251.500 MHz' in said(told),
+          f"the lead sets the radio, tidied ({said(told)})")
+    view, _ = await settings(1, 'Curse')
+    ask = Interaction(1, 'Curse')
+    await click(view, 'Set radio', ask)
+    ask.modal.radio.value = 'Texaco'
+    told = Interaction(1, 'Curse')
+    await ask.modal.on_submit(told)
+    check('Radio not changed' in said(told) and 'Radio: **251.500 MHz**' in packages().get(title, ''),
+          f"a radio in neither format is refused ({said(told)})")
+    view, _ = await settings(1, 'Curse')
+    shut = Interaction(1, 'Curse')
+    await click(view, 'Close to crew', shut)
+    check('Fred already' in said(shut), f"closing with a CPG aboard is refused ({said(shut)})")
+    await click(post(channel, 'friday').view, 'withdraw', Interaction(7, 'Wraith'))
+    await sign_up(p, channel, 'friday', fw=[], rw=['AH-64D CPG'], taskings={'AH-64D CPG': ['CAS']}, uid=7, name='Wraith')
+    view, _ = await settings(6, 'Goku')
+    shut = Interaction(6, 'Goku')
+    await click(view, 'Close to crew', shut)
+    check('**closed**' in said(shut) and '1-2 Goku (Pilot) · *crew closed*' in packages().get(title, ''),
+          f"Goku flies alone: the post says so ({packages().get(title)!r})")
+    joined = await join(7, 'Wraith', title)
+    check('-3** in the AH-64D CPG' in said(joined) or '-4** in the AH-64D CPG' in said(joined),
+          f"a CPG can't join a closed AH-64D and takes a new seat ({said(joined)})")
+    view, _ = await settings(6, 'Goku')
+    await click(view, 'Open to crew', Interaction(6, 'Goku'))
+    check('1-2 Goku (Pilot) · *CPG open*' in packages().get(title, ''), "opened again")
+    out = Interaction(7, 'Wraith')                       # back into Goku's AH-64D for what follows
+    await click(post(channel, 'friday').view, 'flight_leave', out)
+    await choose(out.last_view(), 'Flights to leave', [out.last_view().item('Flights to leave').options[0].value],
+                 Interaction(7, 'Wraith'))
+    await click(out.last_view(), 'Submit', Interaction(7, 'Wraith'))
+    await join(7, 'Wraith', title)
+    psql("UPDATE jsh_tasking_flights SET radio = '';")
+
     gone = Interaction(1, 'Curse')
     await click(post(channel, 'friday').view, 'withdraw', gone)
     check(packages().get(title) == '1-1 ★ Goku (Pilot) · Wraith (CPG)\n*3 open*' and '<@5>' in said(gone),

@@ -144,6 +144,7 @@ class AwardAutomation(Plugin):
         super().__init__(bot)
         self._scan_lock = asyncio.Lock()
         self._hardcore_error_logged = False
+        self._selector_warned: set[str] = set()
 
     async def cog_load(self) -> None:
         await super().cog_load()
@@ -196,11 +197,24 @@ class AwardAutomation(Plugin):
         return selectors or [self.hardcore_server_selector()]
 
     async def _resolve_hardcore_servers(self, cursor) -> list[str]:
+        """Every listed server that resolves. One that does not is skipped,
+        with a warning, so the others keep counting; only none at all fails."""
         names: list[str] = []
+        problems: list[str] = []
         for selector in self.hardcore_server_selectors():
-            name = await self._resolve_campaign_server(cursor, selector, 'hardcore')
+            try:
+                name = await self._resolve_campaign_server(cursor, selector, 'hardcore')
+            except RuntimeError as ex:
+                problems.append(str(ex))
+                continue
             if name not in names:
                 names.append(name)
+        if not names:
+            raise RuntimeError('; '.join(problems))
+        for problem in problems:
+            if problem not in self._selector_warned:
+                self._selector_warned.add(problem)
+                self.log.warning("AwardAutomation Hardcore: %s Skipped; the other server(s) still count.", problem)
         return names
 
     def hardcore_rules(self) -> list[tuple[str, dict[str, Any]]]:
@@ -317,6 +331,7 @@ class AwardAutomation(Plugin):
                 "configure an exact server name instead."
             )
         if servers:
+            await self._remember(cursor, selector, servers[0]['server_name'])
             return servers[0]['server_name'], 'instance'
 
         # Not in the instances table (an agent node's instance can be missing
@@ -333,8 +348,26 @@ class AwardAutomation(Plugin):
                 f"({', '.join(sorted(live))}); configure an exact server name instead."
             )
         if live:
-            return live.pop(), 'instance'
+            name = live.pop()
+            await self._remember(cursor, selector, name)
+            return name, 'instance'
+
+        # Not running right now (a stopped server on an agent node is in
+        # neither place): the last server this name resolved to.
+        await cursor.execute(
+            "SELECT server_name FROM awardautomation_selectors WHERE selector = %s", (selector,))
+        remembered = await cursor.fetchone()
+        if remembered:
+            return remembered['server_name'], 'remembered'
         return None
+
+    @staticmethod
+    async def _remember(cursor, selector: str, server_name: str) -> None:
+        await cursor.execute("""
+            INSERT INTO awardautomation_selectors (selector, server_name) VALUES (%s, %s)
+            ON CONFLICT (selector) DO UPDATE
+            SET server_name = excluded.server_name, resolved_at = NOW() AT TIME ZONE 'utc'
+        """, (selector, server_name))
 
     async def _validate_configuration(self) -> None:
         config = self.get_config()
@@ -529,11 +562,10 @@ class AwardAutomation(Plugin):
                         """, (self.campaign_id(), server_names))
                         ucids.update(row['player_ucid'] for row in await cursor.fetchall())
                 self._hardcore_error_logged = False
-            except Exception:
+            except Exception as ex:
                 if not self._hardcore_error_logged:
-                    self.log.exception(
-                        "Hardcore milestone scanning is unavailable. Verify SELECT permission "
-                        "for hardcore_sessions. Combat Readiness will continue."
+                    self.log.error(
+                        "Hardcore milestone scanning is unavailable: %s Combat Readiness will continue.", ex
                     )
                     self._hardcore_error_logged = True
         return sorted(ucids)
@@ -1633,9 +1665,8 @@ class AwardAutomation(Plugin):
                         self._hardcore_error_logged = False
                     except Exception as ex:
                         if not self._hardcore_error_logged:
-                            self.log.exception(
-                                "Hardcore milestone processing failed. Verify SELECT permission for "
-                                "hardcore_sessions. Combat Readiness will continue."
+                            self.log.error(
+                                "Hardcore milestone processing failed: %s Combat Readiness will continue.", ex
                             )
                             self._hardcore_error_logged = True
                         results.append(ProcessResult(

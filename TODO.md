@@ -30,9 +30,8 @@ Last updated 2026-12-04.
 
 ## Open — needs a decision
 
-- [ ] **jsh_tasking flight packages.** Planned, not started; see
-  [Planned: flight packages](#planned-jsh_tasking-flight-packages) below. Open
-  questions are listed there.
+- [x] **jsh_tasking flight packages: decided** (2026-12-10); ready to build.
+  See [Planned: flight packages](#planned-jsh_tasking-flight-packages) below.
 
 ## Open — not in this repo
 
@@ -56,24 +55,36 @@ Last updated 2026-12-04.
 
 **Goal.** Encourage coordination by grouping sign-ups into **flights of 1–4
 pilots**, each with a **callsign** and its own **flight lead**, instead of one
-loose list per aircraft. A winglead then means something: the lead of a real
-two- or four-ship.
+loose list per aircraft. The flight lead **replaces** the per-tasking winglead.
+
+**Decided (2026-12-10).**
+
+| Question | Decision |
+| --- | --- |
+| More than one flight per pilot per event? | **Yes.** A pilot flying more than one module in the mission can be in a flight for each. One seat per flight. |
+| Who creates flights? | **Anyone.** |
+| Callsigns | **From the pool only**, no free text. |
+| Does a 1-ship count? | **Yes, for now.** |
+| Keep the winglead per tasking? | **No.** The flight lead replaces it: the Winglead button, the "Taskings / Winglead" field and `jsh_tasking_leads` go. |
+| Multirole flights? | **Yes.** The creator picks the flight's tasking(s), one or several. |
 
 **Where it goes.** The post's "Taskings / Winglead ★" field is replaced by a
 **Packages** section, one line or block per flight:
 
 ```
 Packages
-Weasel 1  SEAD   F-16C ×2    ★ Dagger 2-2 | Red · Dagger 2-4 | Grinds
-Hawg 1    CAS    A-10C II ×1 ★ Hexe 1-1 | Curse · (3 open)
-Jolly 1   CSAR   Mi-24P ×1   ★ Horus 1-4 | Fredoflitz
+Weasel 1  SEAD/DEAD   F-16C ×2    ★ Dagger 2-2 | Red · Dagger 2-4 | Grinds
+Hawg 1    CAS         A-10C II ×1 ★ Hexe 1-1 | Curse · (3 open)
+Viper 2   CAP/Strike  F/A-18C ×1  ★ Dragon 1-1 | Goku · (3 open)
+Jolly 1   CSAR        Mi-24P ×1   ★ Horus 1-4 | Fredoflitz
 ```
 
 The aircraft columns underneath stay as they are.
 
 **Shape of a flight.**
 
-- A **tasking** (SEAD, CAS, …): the flight's role.
+- One or more **taskings** (SEAD, or CAP/Strike for a multirole flight),
+  chosen by the creator.
 - A **callsign + flight number** (`Weasel 1`); members are `Weasel 1-1` … `1-4`.
   The first digit is the flight, the second the position in it:
   - 1-1 flight lead
@@ -83,16 +94,21 @@ The aircraft columns underneath stay as they are.
 - **1–4 seats.** The pilot in seat 1 is the flight lead (★). If the lead leaves,
   seat 2 moves up.
 - **Aircraft**: whatever each member signed up with. A flight may be mixed
-  (an F-16 and an F/A-18 on one SEAD flight); `capabilities` still decides who
-  can join a tasking.
+  (an F-16 and an F/A-18 on one SEAD flight). A pilot can join if at least one
+  of their aircraft can fly **every** tasking of the flight (`capabilities`),
+  so a CAP/Strike flight doesn't take an F-15C.
 
 **How pilots use it (proposal).**
 
-- **Create a flight**: pick a tasking you're flying, and the bot proposes the
-  next free callsign for that role (`Weasel 1`, then `Weasel 2`). You're seat 1.
-- **Join a flight**: a menu of flights with open seats, filtered to taskings
-  your aircraft can fly; join the first free seat.
-- **Leave**: frees your seat. An empty flight disappears.
+- **Create a flight** (anyone): pick the flight's tasking(s), which are only
+  ones your aircraft can fly, then a callsign from the pool. The first tasking's
+  pool comes first; the next free number is added (`Weasel 1`, then
+  `Weasel 2`). Submit. You're seat 1, the flight lead.
+- **Join a flight**: a menu of flights with open seats that your aircraft can
+  fly; join the first free seat. You can be in several flights per event
+  (one seat in each), e.g. flying two modules in one mission.
+- **Leave**: frees your seat; seat 2 moves up to lead. An empty flight
+  disappears.
 - Withdraw / Declined also remove a pilot from their flight.
 - **Admins** can rename a flight's callsign, move pilots, or pre-create flights
   ("we need 2× CAP, 1× SEAD this week") that pilots fill.
@@ -116,11 +132,15 @@ list for the aircraft where it fits:
 Matching DCS's names means the callsign on the board can be the one set in
 the mission's flight, so a pilot hears the same name on the radio.
 
-**Data.** New table `jsh_tasking_flights (week, event, flight_id, tasking,
-callsign, number, created_by)` and `jsh_tasking_flight_seats (week, event,
-flight_id, seat 1–4, discord_id)`. These replace `jsh_tasking_leads`, since the
-lead is seat 1. Both are per week and event, cleared at the reset like
-sign-ups.
+**Data.** New table `jsh_tasking_flights (week, event, flight_id, taskings
+TEXT[], callsign, number, created_by)` with `UNIQUE (week, event, callsign,
+number)`, and `jsh_tasking_flight_seats (week, event, flight_id, seat 1–4,
+discord_id)` with `UNIQUE (flight_id, discord_id)` (one seat per flight; a
+pilot may hold seats in several flights). Worth deciding while building:
+record which signed-up aircraft each seat is for, so a pilot's two flights
+show which module each is in. These replace `jsh_tasking_leads`, since the lead is seat 1. Both are
+per week and event and cleared at the reset like sign-ups, with seats
+cascading from `jsh_tasking_pilots`.
 
 **Discord limits to design around.**
 
@@ -130,15 +150,12 @@ sign-ups.
 - Pilots can't type into the post. Create, join and leave go through buttons
   and private menus with Submit, as sign-ups do.
 
-**Open questions (decide before building).**
+**Still to settle while building.**
 
-1. Can a pilot be in more than one flight per event (e.g. a CAP flight, then
-   a later CSAR flight)? Suggest: one flight per aircraft they signed up with.
-2. Who may create flights: anyone, or admins only with pilots filling them?
-3. Free-text callsigns, or only from the pool (keeps it tidy, avoids jokes)?
-4. Does a flight need a minimum size before it counts (a 1-ship "flight")?
-5. Keep a separate winglead per tasking, or drop it completely for flight
-   leads?
+- What a flight shows when its members' aircraft no longer fit its taskings
+  (a pilot changed aircraft after joining). Suggest: they stay, marked ⚠️.
+- Callsigns for a tasking not in the pool table: fall back to DCS's default
+  set (Enfield, Springfield, Uzi, Colt, Dodge, Ford, Chevy, Pontiac).
 
 **References.**
 [DCS enum callsigns (Hoggit)](https://wiki.hoggitworld.com/view/DCS_enum_callsigns) —

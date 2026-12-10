@@ -67,6 +67,7 @@ loose list per aircraft. The flight lead **replaces** the per-tasking winglead.
 | Does a 1-ship count? | **Yes, for now.** |
 | Keep the winglead per tasking? | **No.** The flight lead replaces it: the Winglead button, the "Taskings / Winglead" field and `jsh_tasking_leads` go. |
 | Multirole flights? | **Yes.** The creator picks the flight's tasking(s), one or several. |
+| Where does the callsign come from? | The flight's **primary role**, chosen by the creator from its taskings. Similar or dissimilar makes no difference. |
 | Same or mixed aircraft? | **The creator chooses**, per flight: **Similar** (every seat flies the lead's aircraft, e.g. a 4-ship of F-16s) or **Dissimilar** (any aircraft that can fly one of the taskings, e.g. F/A-18 + F-16). |
 
 **Where it goes.** The post's "Taskings / Winglead ★" field is replaced by a
@@ -95,7 +96,9 @@ The aircraft columns underneath stay as they are.
 **Shape of a flight.**
 
 - One or more **taskings** (SEAD, or CAP/Strike for a multirole flight),
-  chosen by the creator.
+  chosen by the creator, and one of them marked the **primary role**. A
+  single-tasking flight's primary role is that tasking. The post shows the
+  primary role first (`Saber 1 · Escort/Strike`).
 - A **callsign + flight number** (`Weasel 1`); members are `Weasel 1-1` … `1-4`.
   The first digit is the flight, the second the position in it:
   - 1-1 flight lead
@@ -120,10 +123,12 @@ The aircraft columns underneath stay as they are.
 
 **How pilots use it (proposal).**
 
-- **Create a flight** (anyone): pick the flight's tasking(s), which are only
-  ones your aircraft can fly, then a callsign from the pool. The first tasking's
-  pool comes first; the next free number is added (`Weasel 1`, then
-  `Weasel 2`). Then **Similar** or **Dissimilar**, then Submit. You're seat 1,
+- **Create a flight** (anyone):
+  1. Pick the flight's tasking(s), only ones your aircraft can fly.
+  2. Pick its **primary role**, one of those taskings (skipped if there's only one).
+  3. Pick a callsign from that role's pool. The next free number is added
+     (`Weasel 1`, then `Weasel 2`).
+  4. **Similar** or **Dissimilar**, then Submit. You're seat 1,
   the flight lead, with the aircraft you chose for it.
 - **Join a flight**: a menu of flights with open seats that your aircraft can
   fly (a Similar flight only appears to pilots signed up with its type); join the first free seat. You can be in several flights per event
@@ -138,22 +143,11 @@ The aircraft columns underneath stay as they are.
 match DCS's in-mission callsign lists. Both pools are yaml tables admins can
 edit; these are the defaults.
 
-*Similar flights* use the aircraft's own name (DCS's per-aircraft list):
-
-| Aircraft | Callsigns |
-| --- | --- |
-| F-16C | Viper, Venom, Lobo, Cowboy, Python, Rattler, Panther, Wolf, Weasel, Ninja |
-| F/A-18C | Hornet, Squid, Ragin, Roman, Sting, Jury, Ram, Hawk, Devil, Check |
-| F-15E | Dude, Thud, Gunny, Trek, Sniper, Sled, Best, Jazz, Rage, Tahoe |
-| A-10C II | Hawg, Boar, Pig, Tusk |
-| AH-64D | Apache, Crow, Sioux, Gatling, Gunslinger, Hammerhead, Bootleg, Palehorse, Saber |
-| C-130J | Heavy, Trash, Cargo, Herky |
-| Others (F-14, F-15C, F-4E, JF-17, Mirage, Ka-50, Mi-24P, …) | The role pool below |
-
-*Dissimilar flights* (and Similar flights of aircraft not listed above) use
-the **role** pool of the flight's first tasking. These come from real
-exercise callsigns (Nellis/Red Flag, USAF rescue, the DCS defaults), screened
-to keep the radio clear:
+Every flight takes its callsign from the pool of its **primary role**,
+chosen by its creator, whether it is Similar or Dissimilar. A rotary-wing
+flight (the lead flies a helicopter) whose primary role is CAS, DEAD, Escort
+or Recon uses the **Attack helicopters** pool instead. CSAR and Logistics
+keep their own pools.
 
 | Role | Callsigns | Background |
 | --- | --- | --- |
@@ -195,7 +189,7 @@ flies one type where possible: 1-1/1-2 F/A-18C, 1-3/1-4 F-16C. Element leads
 then fly the same jet as their wingmen.
 
 **Data.** New table `jsh_tasking_flights (week, event, flight_id, taskings
-TEXT[], callsign, number, similar BOOLEAN, created_by)` with `UNIQUE (week, event, callsign,
+TEXT[], primary_role, callsign, number, similar BOOLEAN, created_by)` with `UNIQUE (week, event, callsign,
 number)`, and `jsh_tasking_flight_seats (week, event, flight_id, seat 1–4,
 discord_id)` with `UNIQUE (flight_id, discord_id)` (one seat per flight; a
 pilot may hold seats in several flights). Each seat stores its

@@ -546,6 +546,14 @@ async def main():
               f"old sign-up, tasking, winglead and marker carried into Friday (got {m.embed.field('Ka-50 (1)')})")
         check(m.view.item('signup').custom_id == 'jsh_tasking:friday:signup', "start-up redraws the old message with the new buttons")
         check(m.embed.field('Required Mods') is None, "old mods/host no longer shown")
+        body = (await p.state('friday'))['body']
+        check(body.get('fixed_wing') == ['F-16C'] and body.get('rotary_wing') == ['Ka-50'],
+              f"the old modules list is split by the yaml's rotary_wing (got {body.get('fixed_wing')}, {body.get('rotary_wing')})")
+        it = Interaction(1, 'Curse')
+        await click(m.view, 'signup', it)
+        rw = it.last_view().item('Rotary wing')
+        check([o.label for o in rw.options] == ['Ka-50'] and rw.options[0].default,
+              "Ka-50 is in the rotary menu, still picked")
         sun = await p.state('sunday')
         check(sun['message_id'] is None and sun['body']['title'] == 'Sunday Op', "Sunday starts fresh")
 

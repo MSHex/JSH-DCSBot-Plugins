@@ -155,7 +155,23 @@ class Tasking(Plugin):
                                "ON CONFLICT (event) DO NOTHING", {'e': event, 'b': Json(self.defaults(event))})
             cur = await conn.cursor(row_factory=dict_row).execute(
                 "SELECT * FROM jsh_tasking_state WHERE event = %(e)s", {'e': event})
-            return await cur.fetchone()
+            row = await cur.fetchone()
+        split = self.split_legacy_modules(row['body'])
+        if split:
+            # A 1.1 tasking kept every aircraft in `modules`; read as-is, the
+            # helicopters sat in the fixed-wing menu. Split it once, by the yaml.
+            await self.save_body(event, split, row.get('updated_by') or 0)
+            row['body'] = {**row['body'], **split}
+            self.log.info(f"JSH Tasking: '{event}' aircraft split into fixed and rotary wing.")
+        return row
+
+    def split_legacy_modules(self, body: dict) -> Optional[dict]:
+        """{fixed_wing, rotary_wing} from a pre-1.2 `modules` list, or None."""
+        if not body.get('modules') or 'fixed_wing' in body or 'rotary_wing' in body:
+            return None
+        rotary = set(self.options('rotary_wing'))
+        return {'fixed_wing': [m for m in body['modules'] if m not in rotary],
+                'rotary_wing': [m for m in body['modules'] if m in rotary]}
 
     def defaults(self, event: str) -> dict:
         cfg = self.cfg()
@@ -802,8 +818,13 @@ def _select(placeholder: str, options: list[str], chosen: list[str], row: int,
 
 
 async def _keep(interaction: discord.Interaction) -> None:
-    """A menu changed: acknowledge without saving. Submit saves."""
-    await interaction.response.defer()
+    """A menu changed: acknowledge without saving. Submit saves.
+    The choice is already held in the view, so a dropped acknowledgement
+    (a network blip to Discord) loses nothing; don't let it raise."""
+    try:
+        await interaction.response.defer()
+    except Exception:
+        pass
 
 
 class AircraftView(discord.ui.View):

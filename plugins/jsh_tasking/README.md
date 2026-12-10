@@ -155,7 +155,10 @@ Weasel 1 · SEAD/DEAD · mixed        Viper 2 · CAP · F-16C only
   shows as open (`Goku (Pilot) · *CPG open*`). Names ending in Pilot, CPG,
   RIO, WSO, Gunner, Operator, Navigator or Copilot are recognised; list any
   other pair under `multicrew:`. The flight lead is the pilot of the first
-  aircraft; if they leave, their back-seater keeps the seat and leads.
+  aircraft. **A pilot takes their aircraft with them**: when a pilot leaves
+  a flight (Leave flight, Withdraw, Declined or dropping the module), their
+  CPG / RIO / WSO leave it too and stay signed up; the next aircraft moves up
+  to lead. A back-seater leaving takes nobody.
 - **Several flights per pilot**: a pilot flying two modules can hold a seat
   in a flight for each.
 - **Leave flight**: frees your seat. If the lead leaves, the next seat leads;

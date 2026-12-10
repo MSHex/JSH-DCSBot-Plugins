@@ -600,9 +600,30 @@ async def main():
     check(int(psql("SELECT count(*) FROM jsh_tasking_flight_seats;").strip()) == 4
           and int(psql("SELECT count(DISTINCT seat) FROM jsh_tasking_flight_seats;").strip()) == 2,
           "stored as 4 crew in 2 aircraft seats")
-    await click(post(channel, 'friday').view, 'withdraw', Interaction(1, 'Curse'))
-    check(packages().get(title, '').startswith('1-1 ★ Fred (CPG) · *Pilot open*'),
-          f"the lead's pilot leaves: his CPG stays in 1-1 and leads ({packages().get(title)!r})")
+    gone = Interaction(1, 'Curse')
+    await click(post(channel, 'friday').view, 'withdraw', gone)
+    check(packages().get(title) == '1-1 ★ Goku (Pilot) · Wraith (CPG)\n*3 open*' and '<@5>' in said(gone),
+          f"the lead pilot leaves and takes his CPG; the next AH-64D leads ({packages().get(title)!r}, {said(gone)})")
+    check(int(psql("SELECT count(*) FROM jsh_tasking_flight_seats WHERE discord_id = 5;").strip()) == 0,
+          "Fred has no seat left, and is still signed up")
+    await join(5, 'Fred', title)
+    check(packages().get(title) == '1-1 ★ Goku (Pilot) · Wraith (CPG)\n1-2 Fred (CPG) · *Pilot open*\n*2 open*',
+          f"Goku's AH-64D has a CPG, so Fred takes a second one, pilot open ({packages().get(title)!r})")
+    out = Interaction(5, 'Fred')
+    await click(post(channel, 'friday').view, 'flight_leave', out)
+    await choose(out.last_view(), 'Flights to leave', [out.last_view().item('Flights to leave').options[0].value],
+                 Interaction(5, 'Fred'))
+    await click(out.last_view(), 'Submit', Interaction(5, 'Fred'))
+    check(packages().get(title) == '1-1 ★ Goku (Pilot) · Wraith (CPG)\n*3 open*',
+          f"a CPG leaving takes nobody with him ({packages().get(title)!r})")
+    left = Interaction(6, 'Goku')
+    await click(post(channel, 'friday').view, 'flight_leave', left)
+    await choose(left.last_view(), 'Flights to leave', [left.last_view().item('Flights to leave').options[0].value],
+                 Interaction(6, 'Goku'))
+    done = Interaction(6, 'Goku')
+    await click(left.last_view(), 'Submit', done)
+    check(title not in packages() and '<@7>' in said(done),
+          f"Leave flight as the pilot takes the CPG too; the empty flight goes ({said(done)})")
     psql("DELETE FROM jsh_tasking_flights;")
     for uid, who, _ in crews[1:]:
         await click(post(channel, 'friday').view, 'withdraw', Interaction(uid, who))

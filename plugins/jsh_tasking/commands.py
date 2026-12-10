@@ -545,17 +545,40 @@ class Tasking(Plugin):
             f"You're **{flight.callsign} {flight.number}-{seat}** in the {aircraft}"
             + (f", with {', '.join(crew)}." if crew else '.'), ephemeral=True)
 
+    @staticmethod
+    async def drop_seats(conn, cond: str, params: dict) -> tuple[int, list[int]]:
+        """
+        Delete the seats matching `cond`. A pilot takes their aircraft with
+        them: the rest of its crew (CPG, RIO, WSO, ...) leave the flight too.
+        Returns (seats dropped, crew sent out with them).
+        """
+        cur = await conn.execute(f"SELECT flight_id, seat FROM jsh_tasking_flight_seats "
+                                 f"WHERE {cond} AND lower(position) = 'pilot'", params)
+        crew: list[int] = []
+        for flight_id, seat in await cur.fetchall():
+            cur = await conn.execute("DELETE FROM jsh_tasking_flight_seats WHERE flight_id = %(f)s "
+                                     "AND seat = %(s)s AND lower(position) <> 'pilot' RETURNING discord_id",
+                                     {'f': flight_id, 's': seat})
+            crew += [r[0] for r in await cur.fetchall()]
+        cur = await conn.execute(f"DELETE FROM jsh_tasking_flight_seats WHERE {cond} RETURNING flight_id", params)
+        return len(await cur.fetchall()), crew
+
+    @staticmethod
+    def crew_note(crew: list[int]) -> str:
+        return f"\nYour crew left with you: {' '.join(f'<@{c}>' for c in crew)}." if crew else ''
+
     async def leave_flights(self, interaction: discord.Interaction, event: str, flight_ids: list[int]) -> None:
         if not interaction.response.is_done():
             await interaction.response.defer(ephemeral=True)
         state = await self.state(event)
         async with self.apool.connection() as conn:
             async with conn.transaction():
-                await conn.execute("DELETE FROM jsh_tasking_flight_seats WHERE discord_id = %(u)s "
-                                   "AND flight_id = ANY(%(f)s)", {'u': interaction.user.id, 'f': flight_ids})
+                _, crew = await self.drop_seats(conn, "discord_id = %(u)s AND flight_id = ANY(%(f)s)",
+                                                {'u': interaction.user.id, 'f': flight_ids})
                 await self.tidy_flights(conn, state['week'], event)
         await self.refresh(event)
-        await interaction.followup.send("Left." if flight_ids else "Nothing left.", ephemeral=True)
+        await interaction.followup.send(("Left." if flight_ids else "Nothing left.") + self.crew_note(crew),
+                                        ephemeral=True)
 
     async def signup(self, interaction: discord.Interaction, event: str, action: str, value=None) -> None:
         if not interaction.response.is_done():
@@ -593,16 +616,14 @@ class Tasking(Plugin):
                         await conn.execute("INSERT INTO jsh_tasking_roles (week, event, discord_id, role, taskings) "
                                            "VALUES (%(w)s, %(e)s, %(u)s, %(r)s, %(t)s)", {**p, 'r': role, 't': tasks})
                     # A seat goes with the aircraft it was for.
-                    cur = await conn.execute(f"DELETE FROM jsh_tasking_flight_seats WHERE {mine} "
-                                             f"AND aircraft <> ALL(%(a)s) RETURNING flight_id",
-                                             {**p, 'a': list(value)})
-                    dropped = len(await cur.fetchall())
+                    dropped, crew = await self.drop_seats(conn, f"{mine} AND aircraft <> ALL(%(a)s)",
+                                                          {**p, 'a': list(value)})
                     await self.tidy_flights(conn, week, event)
                     await conn.execute(f"UPDATE jsh_tasking_pilots SET declined=FALSE WHERE {mine}", p)
                     reply = '\n'.join(f"**{a}**: {', '.join(t) or 'no tasking'}" for a, t in value.items()) \
                         or "No aircraft."
                     if dropped:
-                        reply += f"\nLeft {dropped} flight(s) whose aircraft you dropped."
+                        reply += f"\nLeft {dropped} flight(s) whose aircraft you dropped." + self.crew_note(crew)
                 elif action == 'support':
                     cur = await conn.execute(f"DELETE FROM jsh_tasking_roles WHERE {mine} AND role=%(r)s "
                                              "RETURNING role", {**p, 'r': value})
@@ -619,15 +640,16 @@ class Tasking(Plugin):
                     reply = "Marked unsure." if (await cur.fetchone())[0] else "No longer unsure."
                 elif action == 'declined':
                     await conn.execute(f"DELETE FROM jsh_tasking_roles WHERE {mine}", p)
-                    await conn.execute(f"DELETE FROM jsh_tasking_flight_seats WHERE {mine}", p)
+                    _, crew = await self.drop_seats(conn, mine, p)
                     await self.tidy_flights(conn, week, event)
                     await conn.execute(f"UPDATE jsh_tasking_pilots SET declined=TRUE, tentative=FALSE "
                                        f"WHERE {mine}", p)
-                    reply = "Marked as declined."
+                    reply = "Marked as declined." + self.crew_note(crew)
                 elif action == 'withdraw':
+                    _, crew = await self.drop_seats(conn, mine, p)       # before the cascade, to take the crew
                     await conn.execute(f"DELETE FROM jsh_tasking_pilots WHERE {mine}", p)
                     await self.tidy_flights(conn, week, event)
-                    reply = f"Removed from {self.event_title(event)}."
+                    reply = f"Removed from {self.event_title(event)}." + self.crew_note(crew)
         await self.refresh(event)
         await interaction.followup.send(reply, ephemeral=True)
 

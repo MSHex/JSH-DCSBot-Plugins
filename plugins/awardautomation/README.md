@@ -353,6 +353,12 @@ channel's whole history, so past boosts count. So:
   the bot counted.
 - A medal an admin revokes stays revoked until the member's next run.
 
+**Medals already granted by hand.** A member who already holds the medal when
+the bot first counts enough boosts keeps that one medal: no second medal, no
+second payment. From then on it follows their boosts and comes off when they
+lapse, without deducting credits the bot never paid. A holder the bot counts
+too few boosts for is left alone entirely.
+
 Leave the boost medals out of `manual_rewards`.
 
 ## Credits for awards granted by hand (1.15)

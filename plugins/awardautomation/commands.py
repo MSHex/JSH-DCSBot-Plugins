@@ -1976,6 +1976,30 @@ class AwardAutomation(Plugin):
             WHERE player_ucid = %s AND rule_key = %s
         """, (ucid, tier.rule_key))
         cycle = (await cursor.fetchone())['n']
+        # Already holds this medal (granted by hand before boosts were automated):
+        # take it over instead of granting a second one or paying again. It is
+        # removed when the boosts lapse; credits come back only if the bot paid
+        # them (manual_rewards), through that payment's own ledger row.
+        await cursor.execute("""
+            SELECT pa.granted_at FROM logbook_pilot_awards pa
+            WHERE pa.player_ucid = %s AND pa.award_id = %s
+              AND NOT EXISTS (SELECT 1 FROM awardautomation_ledger l
+                              WHERE l.player_ucid = pa.player_ucid AND l.award_id = pa.award_id
+                                AND l.award_granted_at = pa.granted_at AND l.rule_key LIKE 'boost:%%'
+                                AND l.revoked_at IS NULL)
+            ORDER BY pa.granted_at DESC LIMIT 1
+        """, (ucid, award['id']))
+        existing = await cursor.fetchone()
+        if existing:
+            await cursor.execute("""
+                INSERT INTO awardautomation_ledger
+                    (player_ucid, rule_key, cycle_number, award_id, campaign_id, configured_credit_reward,
+                     credited_amount, old_credits, new_credits, award_granted_at)
+                VALUES (%s, %s, %s, %s, %s, %s, 0, 0, 0, %s)
+            """, (ucid, tier.rule_key, cycle, award['id'], campaign['id'], tier.credits, existing['granted_at']))
+            self.log.info("AwardAutomation: %s already holds %s; it now follows their boosts, nothing paid.",
+                          ucid, award['name'])
+            return False
         await cursor.execute("""
             INSERT INTO credits (campaign_id, player_ucid, points) VALUES (%s, %s, 0)
             ON CONFLICT (campaign_id, player_ucid) DO NOTHING

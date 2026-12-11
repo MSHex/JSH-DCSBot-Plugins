@@ -678,6 +678,29 @@ async def main():
     check(awards('curse') == ['41'] and credits('curse') == 2000,
           f"boosting again (2 at once) earns the medal again (got {awards('curse')}, {credits('curse')})")
 
+    print('\n14. boosts: members who already hold the medal by hand')
+    fresh_db()
+    psql("""INSERT INTO players (ucid, name, discord_id, last_seen) VALUES
+              ('curse', 'Curse', 11, NOW() AT TIME ZONE 'utc'), ('joker', 'Joker', 22, NOW() AT TIME ZONE 'utc');
+            INSERT INTO logbook_awards (id, name) VALUES (40, 'Legion of Merit'), (41, 'Meritorious Service Medal');
+            INSERT INTO logbook_pilot_awards (player_ucid, award_id, granted_by, granted_at) VALUES
+              ('curse', 41, 'joker', (NOW() AT TIME ZONE 'utc') - INTERVAL '40 days'),
+              ('joker', 41, 'curse', (NOW() AT TIME ZONE 'utc') - INTERVAL '40 days');
+            INSERT INTO credits (campaign_id, player_ucid, points) VALUES (1, 'curse', 2000), (1, 'joker', 2000);""")
+    p14 = make_plugin(cfg); p14._tasks = set()
+    g14 = types.SimpleNamespace(premium_subscribers=[booster(11, 30), booster(22, 30)])
+    p14.bot.guilds = [g14]
+    await p14._record_boosts([msg(21, 11, 30, '2'), msg(22, 22, 30)])       # Curse 2 boosts, Joker 1
+    await p14.sync_boosts(); await p14.sync_boosts()
+    check(awards('curse') == ['41'] and credits('curse') == 2000,
+          f"already holds the medal: no second medal, nothing paid again (got {awards('curse')}, {credits('curse')})")
+    check(awards('joker') == ['41'] and credits('joker') == 2000,
+          f"holds it but the bot counts fewer boosts: left alone, nothing deducted (got {awards('joker')}, {credits('joker')})")
+    g14.premium_subscribers = [booster(22, 30)]
+    await p14.sync_boosts()
+    check(awards('curse') == [] and credits('curse') == 2000,
+          f"boosts lapse: the medal comes off; credits the bot never paid are not deducted (got {awards('curse')}, {credits('curse')})")
+
     print()
     print(f'{len(fails)} failure(s)' if fails else 'all AwardAutomation end-to-end checks passed')
     psql(f'DROP DATABASE IF EXISTS {DB};', DSN)

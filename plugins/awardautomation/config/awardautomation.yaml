@@ -20,6 +20,14 @@ DEFAULT:
   # Change to true before the first start if existing holders should be rewarded.
   bootstrap_existing: false
 
+  # Medals for Discord server boosts, taken back (with their credits) when
+  # the boosts lapse. channel: where Discord posts "just boosted the server!".
+  # boosts:
+  #   enabled: true
+  #   channel: 123456789012345678
+  #   tiers:
+  #     - {boosts: 2, award: Meritorious Service Medal, credits: 2000}
+  #     - {boosts: 4, award: Legion of Merit, credits: 3000}
   # Credits for awards granted by hand (/award grant) or by other plugins,
   # keyed by Logbook award name or ID. Revoking the award takes them back.
   # manual_rewards:

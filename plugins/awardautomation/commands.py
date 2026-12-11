@@ -8,11 +8,11 @@ from typing import Any, cast
 import discord
 from core import Group, Plugin, PluginRequiredError, get_translation, utils
 from discord import app_commands
-from discord.ext import tasks
+from discord.ext import commands, tasks
 from psycopg.rows import dict_row
 from services.bot import DCSServerBot
 
-from . import announce
+from . import announce, boosts
 from .rules import (
     CycleAction,
     CycleState,
@@ -149,6 +149,7 @@ class AwardAutomation(Plugin):
         self._scan_lock = asyncio.Lock()
         self._hardcore_error_logged = False
         self._selector_warned: set[str] = set()
+        self._tasks: set[asyncio.Task] = set()
 
     async def cog_load(self) -> None:
         await super().cog_load()
@@ -159,10 +160,13 @@ class AwardAutomation(Plugin):
             utils.safe_start(self.reconcile)
             if self.announce_channel_id():
                 utils.safe_start(self.announcer)
+            if self.boost_cfg().get('enabled') and self.boost_cfg().get('channel'):
+                utils.safe_start(self.boost_loop)
 
     async def cog_unload(self) -> None:
         await utils.safe_cancel(self.reconcile)
         await utils.safe_cancel(self.announcer)
+        await utils.safe_cancel(self.boost_loop)
         await super().cog_unload()
 
     # ------------------------------------------------------------ announcements
@@ -1809,6 +1813,231 @@ class AwardAutomation(Plugin):
         for player_ucid in touched:
             await self._sync_online_credits(player_ucid)
         return reversed_count
+
+
+    # ------------------------------------------------------------ server boosts
+    BOOST_TYPES = ('premium_guild_subscription', 'premium_guild_tier_1',
+                   'premium_guild_tier_2', 'premium_guild_tier_3')
+
+    def boost_cfg(self) -> dict:
+        return self.get_config().get('boosts') or {}
+
+    def _is_boost(self, message) -> bool:
+        kind = getattr(message.type, 'name', str(message.type))
+        return kind in self.BOOST_TYPES and message.channel.id == int(self.boost_cfg().get('channel', 0))
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if not self.boost_cfg().get('enabled') or not self._is_boost(message):
+            return
+        await self._record_boosts([message])
+        task = asyncio.create_task(self.sync_boosts())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _record_boosts(self, messages) -> int:
+        rows = [(m.id, m.author.id, boosts.boosts_in_message(m.content), m.created_at.replace(tzinfo=None))
+                for m in messages]
+        if not rows:
+            return 0
+        async with self.apool.connection() as conn:
+            async with conn.cursor() as cursor:
+                for row in rows:
+                    await cursor.execute("""
+                        INSERT INTO awardautomation_boost_messages (message_id, discord_id, boosts, posted_at)
+                        VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING
+                    """, row)
+        return len(rows)
+
+    async def backfill_boosts(self) -> int:
+        """Read boost messages posted since the last one recorded (all of them, first time)."""
+        channel = self.bot.get_channel(int(self.boost_cfg().get('channel', 0)))
+        if channel is None or not hasattr(channel, 'history'):
+            self.log.warning("AwardAutomation boosts.channel %s was not found.", self.boost_cfg().get('channel'))
+            return 0
+        async with self.apool.connection() as conn:
+            async with conn.cursor() as cursor:
+                await cursor.execute("SELECT MAX(message_id) FROM awardautomation_boost_messages")
+                last = (await cursor.fetchone())[0]
+        after = discord.Object(id=int(last)) if last else None
+        found = [m async for m in channel.history(limit=None, after=after, oldest_first=True) if self._is_boost(m)]
+        return await self._record_boosts(found)
+
+    @tasks.loop(minutes=5)
+    async def boost_loop(self):
+        try:
+            await self.backfill_boosts()
+            await self.sync_boosts()
+        except Exception:
+            self.log.exception("AwardAutomation could not check server boosts; retrying in 5 minutes.")
+
+    @boost_loop.before_loop
+    async def before_boost_loop(self):
+        await self.bot.wait_until_ready()
+
+    async def _boost_counts(self, cursor, guild) -> dict[int, tuple[int, Any]]:
+        """discord id -> (boosts in the current run, premium_since), for current boosters
+        and anyone still holding a boost medal."""
+        await cursor.execute("SELECT discord_id, posted_at, boosts FROM awardautomation_boost_messages")
+        posted: dict[int, list] = {}
+        for row in await cursor.fetchall():
+            posted.setdefault(int(row['discord_id']), []).append((row['posted_at'], int(row['boosts'])))
+        await cursor.execute("SELECT discord_id, boosts, premium_since FROM awardautomation_boost_override")
+        overrides = {int(r['discord_id']): r for r in await cursor.fetchall()}
+        out = {}
+        for member in getattr(guild, 'premium_subscribers', []) or []:
+            since = member.premium_since
+            count = boosts.boost_count(posted.get(member.id, []), since)
+            o = overrides.get(member.id)
+            if o and since and o['premium_since'] and boosts._utc(o['premium_since']) == boosts._utc(since):
+                count = int(o['boosts'])
+            out[member.id] = (count, since)
+        return out
+
+    async def sync_boosts(self) -> tuple[int, int]:
+        """
+        Give every boost tier a member reaches its medal and credits, and take
+        both back from anyone below it. Revoking deletes the Logbook row;
+        reverse_revoked then takes the credits back as for /award revoke.
+        """
+        cfg = self.boost_cfg()
+        if not cfg.get('enabled') or not self.bot.guilds:
+            return 0, 0
+        tiers = boosts.parse_tiers(cfg.get('tiers'))
+        keys = [t.rule_key for t in tiers]
+        granted = removed = 0
+        async with self._scan_lock:
+            async with self.apool.connection() as conn:
+                async with conn.cursor(row_factory=dict_row) as cursor:
+                    counts = await self._boost_counts(cursor, self.bot.guilds[0])
+                    # Medals held now, by discord id.
+                    await cursor.execute("""
+                        SELECT l.id, l.player_ucid, l.rule_key, l.award_id, l.award_granted_at, l.granted_at,
+                               p.discord_id
+                        FROM awardautomation_ledger l
+                        JOIN players p ON p.ucid = l.player_ucid
+                        WHERE l.rule_key = ANY(%s) AND l.revoked_at IS NULL
+                    """, (keys,))
+                    held: dict[int, list] = {}
+                    for row in await cursor.fetchall():
+                        held.setdefault(int(row['discord_id']), []).append(row)
+                    campaign = await self._active_campaign(cursor)
+                    for discord_id in set(counts) | set(held):
+                        count, since = counts.get(discord_id, (0, None))
+                        due = boosts.tiers_due(count, tiers)
+                        mine = held.get(discord_id, [])
+                        for row in mine:
+                            if row['rule_key'] not in due:
+                                await cursor.execute("""
+                                    DELETE FROM logbook_pilot_awards
+                                    WHERE player_ucid = %s AND award_id = %s AND granted_at = %s
+                                """, (row['player_ucid'], row['award_id'], row['award_granted_at']))
+                                removed += 1
+                        if not campaign or not due:
+                            continue
+                        ucid = await self._ucid_for_discord(cursor, discord_id)
+                        if not ucid:
+                            continue
+                        for tier in tiers:
+                            if tier.rule_key not in due or any(r['rule_key'] == tier.rule_key for r in mine):
+                                continue
+                            # An admin revoked it during this run of boosting: leave it revoked.
+                            await cursor.execute("""
+                                SELECT 1 FROM awardautomation_ledger
+                                WHERE player_ucid = %s AND rule_key = %s AND granted_at >= %s
+                            """, (ucid, tier.rule_key, (since or datetime.now(timezone.utc)).replace(tzinfo=None)))
+                            if await cursor.fetchone():
+                                continue
+                            if await self._grant_boost(cursor, ucid, tier, campaign):
+                                granted += 1
+            if removed:
+                await self.reverse_revoked()        # takes the removed medals' credits back
+        return granted, removed
+
+    @staticmethod
+    async def _ucid_for_discord(cursor, discord_id: int) -> str | None:
+        await cursor.execute("""
+            SELECT ucid FROM players WHERE discord_id = %s AND discord_id > 0
+            ORDER BY last_seen DESC NULLS LAST LIMIT 1
+        """, (discord_id,))
+        row = await cursor.fetchone()
+        return row['ucid'] if row else None
+
+    async def _grant_boost(self, cursor, ucid: str, tier, campaign: dict) -> bool:
+        key = tier.award.strip()
+        await cursor.execute("SELECT id, name FROM logbook_awards WHERE LOWER(name) = LOWER(%s) OR id::TEXT = %s",
+                             (key, key))
+        award = await cursor.fetchone()
+        if not award:
+            self.log.warning("AwardAutomation boost tier %s: Logbook award %r not found.", tier.boosts, tier.award)
+            return False
+        await cursor.execute("""
+            SELECT COALESCE(MAX(cycle_number), 0) + 1 AS n FROM awardautomation_ledger
+            WHERE player_ucid = %s AND rule_key = %s
+        """, (ucid, tier.rule_key))
+        cycle = (await cursor.fetchone())['n']
+        await cursor.execute("""
+            INSERT INTO credits (campaign_id, player_ucid, points) VALUES (%s, %s, 0)
+            ON CONFLICT (campaign_id, player_ucid) DO NOTHING
+        """, (campaign['id'], ucid))
+        await cursor.execute("SELECT points FROM credits WHERE campaign_id = %s AND player_ucid = %s FOR UPDATE",
+                             (campaign['id'], ucid))
+        old = int((await cursor.fetchone())['points'])
+        cap = self._credit_cap()
+        new = old + tier.credits if cap is None else min(old + tier.credits, cap)
+        citation = f"For boosting the Hangar {tier.boosts} times."
+        await cursor.execute("""
+            INSERT INTO logbook_pilot_awards (player_ucid, award_id, granted_by, granted_at, citation)
+            VALUES (%s, %s, NULL, NOW() AT TIME ZONE 'utc', %s) RETURNING granted_at
+        """, (ucid, award['id'], citation))
+        granted_at = (await cursor.fetchone())['granted_at']
+        await cursor.execute("""
+            INSERT INTO awardautomation_ledger
+                (player_ucid, rule_key, cycle_number, award_id, campaign_id, configured_credit_reward,
+                 credited_amount, old_credits, new_credits, award_granted_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """, (ucid, tier.rule_key, cycle, award['id'], campaign['id'], tier.credits,
+              max(0, new - old), old, new, granted_at))
+        await cursor.execute("UPDATE credits SET points = %s WHERE campaign_id = %s AND player_ucid = %s",
+                             (new, campaign['id'], ucid))
+        await cursor.execute("""
+            INSERT INTO credits_log (campaign_id, event, player_ucid, old_points, new_points, remark)
+            VALUES (%s, 'award', %s, %s, %s, %s)
+        """, (campaign['id'], ucid, old, new, f"Boost reward: {award['name']} ({tier.boosts} boosts)"))
+        message = f"{award['name']} granted to {ucid} for {tier.boosts} server boosts: {new - old:,} credits."
+        self.log.info(message)
+        await self.bot.audit(message)
+        await self._sync_online_credits(ucid)
+        return True
+
+    @awardautomation.command(name="boosts", description=_("Show or correct a member's server boosts"))
+    @app_commands.guild_only()
+    @utils.app_has_role('DCS Admin')
+    @app_commands.describe(user=_("The booster"),
+                           count=_("Their real number of boosts; leave empty to show what the bot counts"))
+    async def automation_boosts(self, interaction: discord.Interaction, user: discord.Member,
+                                count: app_commands.Range[int, 0, 100] | None = None):
+        await interaction.response.defer(ephemeral=True)
+        if count is not None:
+            if user.premium_since is None and count:
+                await interaction.followup.send(_("{} is not boosting.").format(user.display_name), ephemeral=True)
+                return
+            async with self.apool.connection() as conn:
+                async with conn.cursor() as cursor:
+                    await cursor.execute("""
+                        INSERT INTO awardautomation_boost_override (discord_id, boosts, premium_since)
+                        VALUES (%s, %s, %s)
+                        ON CONFLICT (discord_id) DO UPDATE SET boosts = excluded.boosts,
+                                                               premium_since = excluded.premium_since
+                    """, (user.id, count, user.premium_since.replace(tzinfo=None) if user.premium_since else None))
+            await self.sync_boosts()
+        async with self.apool.connection() as conn:
+            async with conn.cursor(row_factory=dict_row) as cursor:
+                counted = (await self._boost_counts(cursor, interaction.guild)).get(user.id, (0, None))[0]
+        await interaction.followup.send(
+            _("{name}: {n} boost(s) in the current run.").format(name=user.display_name, n=counted)
+            + (_(" Set by an admin; it resets when they stop boosting.") if count is not None else ''),
+            ephemeral=True)
 
     def manual_rewards(self) -> dict[str, int]:
         """`manual_rewards`: Logbook award name (any case) or ID -> credits."""

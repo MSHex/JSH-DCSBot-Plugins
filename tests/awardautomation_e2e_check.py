@@ -135,17 +135,22 @@ def install_stubs():
         def __getattr__(self, name):
             return lambda *a, **k: None
 
-    discord.Interaction = discord.Member = object
+    discord.Interaction = discord.Member = discord.Message = object
     discord.File = lambda fp, filename=None: ('file', filename)
     discord.AllowedMentions = lambda **k: k
     discord.Embed = Embed
     discord.Forbidden = discord.HTTPException = Exception
     discord.Color = types.SimpleNamespace(blue=lambda: 0, gold=lambda: 0, green=lambda: 0,
                                           red=lambda: 0, orange=lambda: 0)
-    discord.app_commands = types.SimpleNamespace(guild_only=anything, describe=anything,
+    class _Range:
+        def __class_getitem__(cls, item):
+            return int
+    discord.Object = lambda id: types.SimpleNamespace(id=id)
+    discord.app_commands = types.SimpleNamespace(Range=_Range, guild_only=anything, describe=anything,
                                                  autocomplete=anything, rename=anything)
     ext = types.ModuleType('discord.ext')
     ext.tasks = types.SimpleNamespace(loop=lambda **k: (lambda f: _Loop(f)))
+    ext.commands = types.SimpleNamespace(Cog=types.SimpleNamespace(listener=lambda *a, **k: (lambda f: f)))
     discord.ext = ext
     psycopg = types.ModuleType('psycopg')
     rows = types.ModuleType('psycopg.rows')
@@ -155,7 +160,7 @@ def install_stubs():
     bot = types.ModuleType('services.bot')
     bot.DCSServerBot = object
     sys.modules.update({'core': core, 'discord': discord, 'discord.app_commands': discord.app_commands,
-                        'discord.ext': ext, 'discord.ext.tasks': ext.tasks, 'psycopg': psycopg,
+                        'discord.ext': ext, 'discord.ext.tasks': ext.tasks, 'discord.ext.commands': ext.commands, 'psycopg': psycopg,
                         'psycopg.rows': rows, 'services': services, 'services.bot': bot})
     pkg = types.ModuleType('plugins')
     pkg.__path__ = [str(REPO / 'plugins')]
@@ -620,6 +625,58 @@ async def main():
             VALUES ('curse', 40, 'joker', NOW() AT TIME ZONE 'utc');""")
     await p12.scan()
     check(credits('curse') == 2000, f"granted again after a revoke: paid again (got {credits('curse')})")
+
+    print('\n13. server boosts: 2 -> Meritorious Service, 4 -> Legion of Merit, lapsing takes both back')
+    fresh_db()
+    psql("""INSERT INTO players (ucid, name, discord_id, last_seen) VALUES
+              ('curse', 'Curse', 11, NOW() AT TIME ZONE 'utc'), ('joker', 'Joker', 22, NOW() AT TIME ZONE 'utc');
+            INSERT INTO logbook_awards (id, name) VALUES (40, 'Legion of Merit'), (41, 'Meritorious Service Medal');""")
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    now = _dt.now(_tz.utc)
+    def msg(mid, who, days_ago, content=''):
+        return types.SimpleNamespace(id=mid, author=types.SimpleNamespace(id=who), content=content,
+                                     created_at=now - _td(days=days_ago))
+    def booster(did, since_days):
+        return types.SimpleNamespace(id=did, premium_since=None if since_days is None else now - _td(days=since_days))
+    cfg = config(); cfg['boosts'] = {'enabled': True, 'channel': 7}
+    p13 = make_plugin(cfg)
+    p13._tasks = set()
+    guild = types.SimpleNamespace(premium_subscribers=[booster(11, 30), booster(22, 5)])
+    p13.bot.guilds = [guild]
+    # Curse: an old lapsed run (1), then 2 in this run. Joker: 1.
+    await p13._record_boosts([msg(1, 11, 200), msg(2, 11, 30), msg(3, 11, 20), msg(4, 22, 5)])
+    await p13.sync_boosts()
+    check(sorted(awards('curse')) == ['41'] and credits('curse') == 2000,
+          f"2 boosts in the current run: Meritorious Service + 2000; the lapsed run does not count (got {awards('curse')}, {credits('curse')})")
+    check(awards('joker') == [] and credits('joker') == 0, f"1 boost: nothing (got {awards('joker')})")
+    await p13._record_boosts([msg(5, 11, 2)])
+    await p13.sync_boosts()
+    check(sorted(awards('curse')) == ['41'] and credits('curse') == 2000, f"3 boosts: no change (got {awards('curse')}, {credits('curse')})")
+    await p13._record_boosts([msg(6, 11, 1)])
+    await p13.sync_boosts(); await p13.sync_boosts()
+    check(sorted(awards('curse')) == ['40', '41'] and credits('curse') == 5000,
+          f"4 boosts: Legion of Merit + 3000, once (got {awards('curse')}, {credits('curse')})")
+    guild.premium_subscribers = [booster(22, 5)]                  # Curse's boosts all lapse
+    await p13.sync_boosts()
+    check(awards('curse') == [] and credits('curse') == 0,
+          f"boosts lapsed: both medals and 5000 credits taken back (got {awards('curse')}, {credits('curse')})")
+    guild.premium_subscribers = [booster(11, 0), booster(22, 5)]   # boosts again: a new run, 0 messages yet
+    await p13.sync_boosts()
+    check(awards('curse') == [], f"a new run starts from 1 (got {awards('curse')})")
+    psql("INSERT INTO awardautomation_boost_override VALUES (22, 2, NULL);")
+    await p13.sync_boosts()
+    check(awards('joker') == [], 'an override from another run is ignored')
+    since = guild.premium_subscribers[1].premium_since.replace(tzinfo=None)
+    psql(f"UPDATE awardautomation_boost_override SET premium_since = '{since.isoformat()}';")
+    await p13.sync_boosts()
+    check(awards('joker') == ['41'], f"admin override for this run: 2 boosts -> medal (got {awards('joker')})")
+    later = _dt.now(_tz.utc)
+    guild.premium_subscribers = [types.SimpleNamespace(id=11, premium_since=later), booster(22, 5)]
+    await p13._record_boosts([types.SimpleNamespace(id=9, author=types.SimpleNamespace(id=11), content='2',
+                                                    created_at=later)])
+    await p13.sync_boosts()
+    check(awards('curse') == ['41'] and credits('curse') == 2000,
+          f"boosting again (2 at once) earns the medal again (got {awards('curse')}, {credits('curse')})")
 
     print()
     print(f'{len(fails)} failure(s)' if fails else 'all AwardAutomation end-to-end checks passed')

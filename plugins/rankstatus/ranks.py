@@ -77,12 +77,15 @@ def airframe_name(unit_type: str) -> str:
     return AIRFRAME_NAMES.get(unit_type, unit_type)
 
 
-def progress_bar(current: float, required: float, width: int = 10) -> str:
-    """'▰▰▰▰▰▰▱▱▱▱ 67%'. Rounds down, so the bar is full only once the
-    requirement is met, never at 99.6%."""
-    if not required or required <= 0:
+def progress_bar(current: float, required: float, width: int = 10, start: float = 0) -> str:
+    """'▰▰▰▰▰▰▱▱▱▱ 67%' of the way from `start` (the current rank's
+    requirement) to `required` (the next rank's): reaching a rank starts the
+    bar at 0%, so 1,500 between ranks at 1,000 and 2,000 is 50%, not 75%.
+    Rounds down, so the bar is full only once the requirement is met."""
+    start = max(0.0, float(start or 0))
+    if not required or required <= start:
         return BAR_FULL * width + ' 100%'
-    ratio = min(1.0, max(0.0, float(current) / float(required)))
+    ratio = min(1.0, max(0.0, (float(current) - start) / (float(required) - start)))
     filled = math.floor(ratio * width)
     return f"{BAR_FULL * filled}{BAR_EMPTY * (width - filled)} {math.floor(ratio * 100)}%"
 

@@ -426,7 +426,8 @@ class RankStatus(Plugin):
                         remaining=remaining_credits, current=credits, required=next_credits
                     )
                 )
-                progress.append(progress_bar(credits, next_credits))
+                progress.append(progress_bar(credits, next_credits,
+                                             start=(current_rank or {}).get('credits', 0)))
             if next_playtime is not None:
                 remaining_playtime = max(0, next_playtime - playtime)
                 progress.append(
@@ -436,7 +437,8 @@ class RankStatus(Plugin):
                         required=format_playtime(next_playtime)
                     )
                 )
-                progress.append(progress_bar(playtime, next_playtime))
+                progress.append(progress_bar(playtime, next_playtime,
+                                             start=(current_rank or {}).get('playtime', 0)))
             if next_rank.get('combined') and next_credits is not None and next_playtime is not None:
                 progress.append(_('🔒 Both requirements must be met.'))
             elif next_credits is not None and next_playtime is not None:

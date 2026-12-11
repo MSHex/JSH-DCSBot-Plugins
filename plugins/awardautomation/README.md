@@ -323,6 +323,38 @@ everything already in the Logbook is recorded silently, and anything older than
 jsh_ranks' `/rankup-ping off` get the card without the ping. `notify_pilot`
 controls the DM separately.
 
+## Server-boost medals (1.16)
+
+```yaml
+boosts:
+  enabled: true
+  channel: 123456789012345678     # where Discord posts "X just boosted the server!"
+  tiers:                          # these are the defaults
+    - {boosts: 2, award: Meritorious Service Medal, credits: 2000}
+    - {boosts: 4, award: Legion of Merit, credits: 3000}
+```
+
+1 boost earns nothing, 2 the first medal, 3 nothing more, 4 the second medal
+on top. A member who stops boosting loses both medals and their credits
+(never below 0) within five minutes. The medals go to the member's linked
+DCS player and are announced like any other award.
+
+**How boosts are counted.** Discord gives a bot no per-member boost count and
+says nothing when a boost lapses. It does post a system message for every new
+boost (with the number, if several were bought at once), and it says when a
+member's current unbroken run of boosting began. A member's boosts are the
+boost messages they posted since then; on first start the plugin reads the
+channel's whole history, so past boosts count. So:
+
+- **Every boost lapsing is seen**, and an old run never counts toward a new one.
+- **Some boosts lapsing, while others remain, is not.** Correct it with
+  `/awardautomation boosts @member <count>`, which applies to the current run
+  only and resets when they stop boosting. Without a count, it shows what
+  the bot counted.
+- A medal an admin revokes stays revoked until the member's next run.
+
+Leave the boost medals out of `manual_rewards`.
+
 ## Credits for awards granted by hand (1.15)
 
 AwardAutomation's rules pay their own medals. An award granted any other way
@@ -411,8 +443,9 @@ PostgreSQL with DCSServerBot's schema and covers all of the above.
 |-------------------------|-----------|---------|-----------|----------------------------------------------------------------------------------------------------------|
 | /awardautomation status | user      | all     | DCS Admin | Qualifications, campaign-stat progress, next recurring thresholds, Hardcore streak and rule states.      |
 | /awardautomation scan   | [user]    | all     | DCS Admin | Run reconciliation now for one pilot, or everyone.                                                       |
+| /awardautomation boosts | user [count] | all  | DCS Admin | Show a member's counted server boosts, or correct them for their current run of boosting.               |
 
-Both replies are ephemeral.
+All replies are ephemeral.
 
 ## Tables
 

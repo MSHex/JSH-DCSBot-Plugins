@@ -604,6 +604,44 @@ schema;element_schema:
       desc: On first run, grant awards to pilots who already qualify rather than only to those who qualify
         from now on.
       example: 'false'
+    boosts:
+      type: map
+      nullable: false
+      mapping:
+        enabled:
+          type: bool
+          nullable: false
+          desc: Give medals and credits for Discord server boosts, and take both back when the boosts lapse.
+          example: 'true'
+        channel:
+          type: int
+          nullable: false
+          desc: Channel where Discord posts its "just boosted the server!" system messages (Server Settings, System Messages). The bot needs Read Message History there.
+          example: '112233445566778899'
+        tiers:
+          type: seq
+          nullable: false
+          desc: Medal and credits for reaching a number of boosts in a member's current run of boosting. Defaults to 2 = Meritorious Service Medal / 2000 and 4 = Legion of Merit / 3000.
+          example: '[{boosts: 2, award: Meritorious Service Medal, credits: 2000}]'
+          sequence:
+            - type: map
+              nullable: false
+              mapping:
+                boosts:
+                  type: int
+                  nullable: false
+                  desc: Boosts needed.
+                  example: '2'
+                award:
+                  type: str
+                  nullable: false
+                  desc: Logbook award name (any case) or ID.
+                  example: Meritorious Service Medal
+                credits:
+                  type: int
+                  nullable: false
+                  desc: Campaign credits paid with the medal, taken back with it.
+                  example: '2000'
     manual_rewards:
       type: map
       nullable: false

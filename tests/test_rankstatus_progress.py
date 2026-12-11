@@ -28,3 +28,11 @@ def test_airframe_names():
     assert airframe_name('FA-18C_hornet') == 'F/A-18C'
     assert airframe_name('C-130J-30') == 'C-130J'
     assert airframe_name('Some_Mod_Jet') == 'Some_Mod_Jet'      # unknown: as DCS names it
+
+
+def test_bar_starts_at_the_current_rank():
+    # Ranks at 1,000 and 2,000 credits: just promoted is 0%, halfway is 50%.
+    assert progress_bar(1000, 2000, start=1000) == '▱▱▱▱▱▱▱▱▱▱ 0%'
+    assert progress_bar(1500, 2000, start=1000) == '▰▰▰▰▰▱▱▱▱▱ 50%'
+    assert progress_bar(2000, 2000, start=1000) == '▰▰▰▰▰▰▰▰▰▰ 100%'
+    assert progress_bar(800, 2000, start=1000) == '▱▱▱▱▱▱▱▱▱▱ 0%'     # below the band (granted rank)

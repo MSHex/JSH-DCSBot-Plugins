@@ -43,3 +43,12 @@ def test_qualification_dates_as_the_logbook_writes_them():
         '**AAR** (23 Oct 26 – 21 Apr 27)'
     assert qualification_line('BVR', datetime(2026, 1, 1), datetime(2026, 6, 1), NOW) == \
         '~~**BVR**~~ (expired 01 Jun 26)'
+
+
+def test_airframes_add_up_to_flight_time():
+    from plugins.rankstatus.ranks import airframe_lines
+    top = [{'slot': 'JF-17', 'playtime': 24 * 3600 + 120}, {'slot': 'C-130J-30', 'playtime': 15 * 3600 + 23 * 60},
+           {'slot': 'F-16C_50', 'playtime': 5 * 3600 + 38 * 60}]
+    lines = airframe_lines(top, 65 * 3600 + 50 * 60)
+    assert lines[-1] == 'Other — 20h 47m'
+    assert len(airframe_lines(top, sum(r['playtime'] for r in top))) == 3     # nothing else: no Other line

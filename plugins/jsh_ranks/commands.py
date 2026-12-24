@@ -10,7 +10,7 @@ from psycopg.rows import dict_row
 from services.bot import DCSServerBot
 from typing import Literal, Optional
 
-from . import decay, grants, promotions, slots
+from . import decay, grants, promotions, slots, support
 from .listener import RanksEventListener
 
 #: One UDP datagram. DCS reads with LuaSocket's 8192-byte default and
@@ -95,6 +95,8 @@ class Ranks(Plugin[RanksEventListener]):
         super().__init__(bot, eventlistener)
         # officer_roles problems already logged; see reconcile_officer_roles().
         self._officer_warned: set[str] = set()
+        # support_store requirements that matched no rank, already logged.
+        self._support_warned: set[str] = set()
 
     # ------------------------------------------------------------- lifecycle
     def _decay_config(self) -> Optional[dict]:
@@ -419,10 +421,25 @@ class Ranks(Plugin[RanksEventListener]):
         return {d['name']: d['level'] for d in await self.details_for_server(server)}
 
     # ------------------------------------------------------------ mission side
+    def support_config(self, server: Server) -> Optional[dict]:
+        """support_store for this server, or None when it is off."""
+        cfg = self.get_config(server).get('support_store')
+        if not cfg or not cfg.get('enabled', True):
+            return None
+        return cfg
+
     async def load_lua(self, server: Server) -> None:
         if not self.enabled(server):
             return
-        path = os.path.join(os.path.dirname(__file__), 'lua', 'mission.lua')
+        # The Foothold hook is pointless on a server with no Foothold (the
+        # dynamic campaign), so it can be left out there.
+        if self.get_config(server).get('foothold', True):
+            await self._inject(server, 'mission.lua')
+        if self.support_config(server):
+            await self._inject(server, 'support_store.lua')
+
+    async def _inject(self, server: Server, filename: str) -> None:
+        path = os.path.join(os.path.dirname(__file__), 'lua', filename)
         try:
             with open(path, mode='r', encoding='utf-8') as f:
                 script = f.read()
@@ -434,12 +451,33 @@ class Ranks(Plugin[RanksEventListener]):
         size = len(json.dumps(message).encode()) + DATAGRAM_MARGIN
         if size > DATAGRAM_LIMIT:
             self.log.error(
-                f"JSH Ranks: mission.lua is too large to inject into {server.name} "
+                f"JSH Ranks: {filename} is too large to inject into {server.name} "
                 f"({size} bytes with headroom, limit {DATAGRAM_LIMIT}). DCS would "
-                f"truncate it silently and the rank hook would never register. Not sending.")
+                f"truncate it silently and the hook would never register. Not sending.")
             return
         await server.send_to_dcs(message)
-        self.log.debug(f"JSH Ranks: mission hook injected into {server.name} ({size} bytes)")
+        self.log.debug(f"JSH Ranks: {filename} injected into {server.name} ({size} bytes)")
+
+    def support_payload(self, server: Server, details: list[dict]) -> Optional[str]:
+        """
+        The jsh_ranks_support.set() call for the Support Store gate, or None
+        when support_store is off. Pilots and requirements are both positions
+        on the full ladder, so the gate follows Discord ranks exactly.
+        """
+        cfg = self.support_config(server)
+        if not cfg:
+            return None
+        ladder = self.full_ladder()
+        reqs, unknown = support.requirements(ladder, cfg.get('requirements') or {})
+        for item in unknown:
+            if item not in self._support_warned:
+                self._support_warned.add(item)
+                self.log.warning(
+                    f"JSH Ranks: support_store requirement for {item!r} "
+                    f"({cfg['requirements'][item]!r}) matches no rank; that item is not gated.")
+        positions = {d['name']: support.position(ladder, d['rank']) for d in details}
+        return (f'if jsh_ranks_support then jsh_ranks_support.set({lua_value(positions)}, '
+                f'{lua_value(reqs)}, {lua_value(bool(cfg.get("label_menu", True)))}) end')
 
     async def push(self, server: Server) -> int:
         """Sends the current levels to the mission. Returns how many were sent."""
@@ -452,13 +490,14 @@ class Ranks(Plugin[RanksEventListener]):
         # Mission-side Lua cannot identify such a player at all, so this is the
         # only way the mission can know what rank is commanding.
         commanders = slots.commander_levels(details)
-        await server.send_to_dcs({
-            'command': 'jshRanksRun',
-            'lua': (f'if jsh_ranks then jsh_ranks.set({lua_value(levels)}, '
-                    f'{lua_value(config.get("level_names") or {})}) '
-                    f'if jsh_ranks.setCommanders then '
-                    f'jsh_ranks.setCommanders({lua_value(commanders)}) end end')
-        })
+        lua = (f'if jsh_ranks then jsh_ranks.set({lua_value(levels)}, '
+               f'{lua_value(config.get("level_names") or {})}) '
+               f'if jsh_ranks.setCommanders then '
+               f'jsh_ranks.setCommanders({lua_value(commanders)}) end end')
+        extra = self.support_payload(server, details)
+        if extra:
+            lua += ' ' + extra
+        await server.send_to_dcs({'command': 'jshRanksRun', 'lua': lua})
         self.log.debug(f"JSH Ranks: pushed {len(levels)} rank(s) to {server.name}"
                        + (f", commanders {commanders}" if commanders else ""))
         return len(levels)

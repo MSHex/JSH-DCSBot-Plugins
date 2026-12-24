@@ -261,3 +261,33 @@ DEFAULT:
 #
 # DCS.Foothold:
 #   enabled: true
+
+# ---------------------------------------------------- Support Store gates
+# The dynamic campaign's F10 Support Store (the Token Economy script) sells
+# support with no rank check. With support_store on, a pilot below an item's
+# rank is told what rank it needs and keeps their tokens. Nothing in the token
+# script is modified: the gate wraps TOKEN_STORE.PurchaseSupport from injected
+# Lua, so an update to the script cannot undo it.
+#
+# Item names must match TOKEN_STORE.SupportStore exactly. A rank may be a
+# pay-grade code or a full rank name; that rank and every rank above it may
+# buy, granted ranks included. An item left out is not gated.
+#
+# The dynamic campaign has no Foothold, so leave the Foothold hook out there:
+#
+# your-dynamic-campaign-instance:
+#   enabled: true
+#   foothold: false
+#   support_store:
+#     enabled: true
+#     label_menu: true          # "Request Artillery (O-1) [5 Tokens]"
+#     requirements:
+#       Request Recon: E-5
+#       Request Drone: E-9
+#       Request Artillery: O-1
+#       Request GMLRS: O-2
+#       Request ATACMS: O-2
+#       Request Repair/Resupply: O-3
+#       Request FOB: O-3
+#       Request 2 crates: O-4
+#       Request Cruise Missile: O-5

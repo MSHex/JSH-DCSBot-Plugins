@@ -49,6 +49,51 @@ The ladder itself comes from `rankstatus`, which is what `/pilot status` uses.
 There is deliberately no second implementation here: a parallel calculation
 would drift from the Discord roles the moment anyone edited the achievements.
 
+## Support Store rank gates (dynamic campaign)
+
+The dynamic campaign's F10 **Support Store** (the Token Economy script,
+`TOKEN_STORE`) sells recon, drones, artillery, FOBs and cruise missiles from a
+shared token bank with no rank check. With `support_store` on, a pilot below an
+item's rank is told what it needs and **keeps the tokens**:
+
+> Request Artillery requires Second Lieutenant (O-1) or higher.
+
+`lua/support_store.lua` wraps `TOKEN_STORE.PurchaseSupport`, the one function
+every store button calls, and the bot pushes each pilot's position on the rank
+ladder with the same pushes that carry Foothold levels (connect, slot change,
+every `refresh_minutes`). Requirements are compared on the **full Discord
+ladder**, granted ranks included, not on Foothold's `rank_map` levels, so E-9S
+counts as above E-9 and an O-10 can buy everything. The token script is not
+modified; the wrapper is re-checked on every push, so it goes on even if the
+script loads after the bot's injection. With `label_menu` the buttons show the
+rank code: `Request Artillery (O-1) [5 Tokens]`.
+
+```yaml
+your-dynamic-campaign-instance:
+  enabled: true
+  foothold: false            # no Foothold there: skip the Foothold hook
+  support_store:
+    enabled: true
+    requirements:            # item name exactly as in TOKEN_STORE.SupportStore
+      Request Recon: E-5
+      Request Drone: E-9
+      Request Artillery: O-1
+      Request GMLRS: O-2
+      Request ATACMS: O-2
+      Request Repair/Resupply: O-3
+      Request FOB: O-3
+      Request 2 crates: O-4
+      Request Cruise Missile: O-5
+```
+
+`dcs.log` shows `[jsh_ranks] support store: attached to TOKEN_STORE`, and one
+`refused …` line per refusal. A requirement that matches no rank is logged by
+the bot and left ungated. A pilot the bot has not pushed yet is refused with
+"try again in a minute" rather than let through.
+
+The table's other rules (per-event limits, spawn locations) belong to the
+store's own scripting; this gate only checks rank.
+
 ## Requirements
 
 - `rankstatus` installed (the rank ladder is imported from it)

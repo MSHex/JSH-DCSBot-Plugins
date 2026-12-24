@@ -66,6 +66,47 @@ schema;element_schema:
         Whether ranks are pushed to this server. Only meaningful on a Foothold
         mission with RankingSystem = true in Foothold_Config.lua.
       example: "true"
+    foothold:
+      type: bool
+      nullable: false
+      desc: >-
+        Inject the Foothold rank hook (mission.lua). Set false on a server with
+        no Foothold mission, such as the dynamic campaign, where only
+        support_store is wanted.
+      example: "false"
+    support_store:
+      type: map
+      nullable: false
+      desc: >-
+        Rank gates for the dynamic campaign's F10 Support Store (the Token
+        Economy script's TOKEN_STORE). A pilot below an item's rank is refused
+        and keeps their tokens. The script itself is not modified.
+      mapping:
+        enabled:
+          type: bool
+          nullable: false
+          desc: Gate the Support Store on this server.
+          example: "true"
+        label_menu:
+          type: bool
+          nullable: false
+          desc: Show the required rank code in each F10 button, e.g. "Request Artillery (O-1) [5 Tokens]".
+          example: "true"
+        requirements:
+          type: map
+          nullable: false
+          desc: >-
+            Store item name, exactly as in TOKEN_STORE.SupportStore, to the
+            lowest rank allowed to buy it: a pay-grade code (O-1) or a full
+            rank name. That rank and every rank above it may buy. An item not
+            listed is not gated.
+          mapping:
+            regex;(.+):
+              type: str
+              nullable: false
+              range: {min: 1}
+              desc: Lowest rank allowed, as a pay-grade code or full rank name.
+              example: "O-1"
     refresh_minutes:
       type: int
       nullable: false

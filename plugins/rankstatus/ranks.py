@@ -77,6 +77,20 @@ def airframe_name(unit_type: str) -> str:
     return AIRFRAME_NAMES.get(unit_type, unit_type)
 
 
+def airframe_lines(top: list[dict], total_seconds: float, other_label: str = 'Other') -> list[str]:
+    """
+    The top airframes, then everything else as one 'Other' line, so the list
+    adds up to Campaign Flight Time. 'Other' is every further airframe and
+    every non-cockpit slot (commander, instructor), which the bot times too.
+    """
+    lines = [f"{i}. **{airframe_name(r['slot'])}** — {format_playtime(int(r['playtime']) / 3600.0)}"
+             for i, r in enumerate(top, start=1)]
+    other = float(total_seconds or 0) - sum(int(r['playtime']) for r in top)
+    if lines and other >= 60:
+        lines.append(f"{other_label} — {format_playtime(other / 3600.0)}")
+    return lines
+
+
 def progress_bar(current: float, required: float, width: int = 10, start: float = 0) -> str:
     """'▰▰▰▰▰▰▱▱▱▱ 67%' of the way from `start` (the current rank's
     requirement) to `required` (the next rank's): reaching a rank starts the

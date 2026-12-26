@@ -12,10 +12,10 @@ from services.bot import DCSServerBot
 from typing import Optional
 
 from .ranks import (
-    airframe_name,
     calculate_kd_ratio,
     calculate_matching_credit_loss,
     format_decimal,
+    airframe_lines,
     format_playtime,
     get_rank_progress,
     last_seen_text,
@@ -469,10 +469,8 @@ class RankStatus(Plugin):
 
         aircraft = combat['top_aircraft']
         if aircraft:
-            aircraft_value = '\n'.join(
-                f"{index}. **{airframe_name(row['slot'])}** — {format_playtime(int(row['playtime']) / 3600.0)}"
-                for index, row in enumerate(aircraft, start=1)
-            )
+            # 'Other' makes the list add up to Campaign Flight Time.
+            aircraft_value = '\n'.join(airframe_lines(aircraft, int(campaign['playtime']), _('Other')))
         else:
             aircraft_value = _('No completed campaign flights yet.')
         embed.add_field(name=_('🛩️ Preferred Airframes'), value=aircraft_value, inline=True)

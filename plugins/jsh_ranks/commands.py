@@ -434,11 +434,11 @@ class Ranks(Plugin[RanksEventListener]):
         # The Foothold hook is pointless on a server with no Foothold (the
         # dynamic campaign), so it can be left out there.
         if self.get_config(server).get('foothold', True):
-            await self._inject(server, 'mission.lua')
+            await self._inject_lua(server, 'mission.lua')
         if self.support_config(server):
-            await self._inject(server, 'support_store.lua')
+            await self._inject_lua(server, 'support_store.lua')
 
-    async def _inject(self, server: Server, filename: str) -> None:
+    async def _inject_lua(self, server: Server, filename: str) -> None:
         path = os.path.join(os.path.dirname(__file__), 'lua', filename)
         try:
             with open(path, mode='r', encoding='utf-8') as f:

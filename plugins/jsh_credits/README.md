@@ -304,6 +304,13 @@ death_payouts:
   eject: 0.5          # a controlled ejection keeps half
 ```
 
+One death fires several endings in no fixed order: a CFIT sends `crash`,
+`pilot_death` and `self_kill`, an ejection `eject` then `crash`. A death waits
+`settle_seconds` (2) for the rest and settles under the most specific --
+`self_kill`, then `eject`, then `pilot_death`, then `crash` -- so a CFIT is a
+self-kill and an ejection an ejection, whichever DCS sent first. The
+`credits_log` remark names the ending used.
+
 Endings: `crash`, `eject`, `pilot_death`, `self_kill`, `disconnect`,
 `slot_change`. A mission end discards pending credits whatever is set.
 

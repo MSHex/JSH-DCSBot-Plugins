@@ -30,3 +30,16 @@ def test_bad_values_are_clamped():
     assert P.keep_fraction({'death_payouts': {'crash': 3}}, 'crash') == 1.0
     assert P.keep_fraction({'death_payouts': {'crash': -1}}, 'crash') == 0.0
     assert P.keep_fraction({'death_payouts': {'crash': 'x'}}, 'crash') == 0.0
+
+
+def test_a_death_settles_under_the_most_specific_ending():
+    cfg = {'death_payout': 0.25, 'death_payouts': {'self_kill': 0, 'eject': 0.5}}
+    # CFIT: crash arrives first, then self_kill -- still a self-kill.
+    assert P.settle(cfg, ['crash', 'pilot_death', 'self_kill']) == 'self_kill'
+    # Ejected: the abandoned jet's crash does not turn it into a crash.
+    assert P.settle(cfg, ['eject', 'crash']) == 'eject'
+    assert P.settle(cfg, ['crash', 'eject']) == 'eject'
+    # Killed in the cockpit.
+    assert P.settle(cfg, ['crash', 'pilot_death']) == 'pilot_death'
+    # A slot change during the wait does not hide the death.
+    assert P.settle(cfg, ['crash', 'slot change']) == 'crash'

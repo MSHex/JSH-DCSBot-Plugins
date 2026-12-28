@@ -8,7 +8,7 @@ from typing import Any, Optional, cast
 from core import EventListener, Server, Status, event, chat_command
 from plugins.creditsystem.player import CreditPlayer
 
-from .payout import keep_fraction
+from .payout import DEATHS, keep_fraction, settle
 from .streaks import (StreakRules, bonus as streak_bonus, ends_streak, excluded as streak_excluded,
                       percent as streak_percent)
 
@@ -55,6 +55,8 @@ class CreditsEventListener(EventListener["Credits"]):
         # the loop -- which is how 1.7 could be correctly installed, pass its
         # size check, and still never reach the mission.
         self._tasks: set = set()
+        # key -> (endings seen, the pilot) while a death settles; see _end().
+        self.settling: dict[str, tuple[list[str], Any]] = {}
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -221,7 +223,39 @@ class CreditsEventListener(EventListener["Credits"]):
                            f"{ucid} on {server.name} ({why})")
             self.streaks.pop(key, None)
 
-    async def _drop(self, server: Server, ucid: str, why: str) -> None:
+    async def _end(self, server: Server, ucid: str, why: str) -> None:
+        """
+        A sortie ended short of a landing. A death fires several endings at
+        once in no fixed order, and the first to arrive used to decide the
+        share kept: a CFIT that sent `crash` before `self_kill` kept the crash
+        share. So a death waits `settle_seconds`, gathers every ending for the
+        pilot, and settles under the most specific (payout.PRECEDENCE).
+        """
+        key = self._key(server, ucid)
+        if key in self.settling:
+            self.settling[key][0].append(why)
+            return
+        config = self._config(server) or {}
+        delay = float(config.get('settle_seconds', 2))
+        if why not in DEATHS or delay <= 0:
+            await self._drop(server, ucid, why)
+            return
+        # The pilot is resolved now: after a disconnect they would be gone.
+        self.settling[key] = ([why], server.get_player(ucid=ucid))
+        self._spawn(self._settle_later(server, ucid, key, delay))
+
+    async def _settle_later(self, server: Server, ucid: str, key: str, delay: float) -> None:
+        try:
+            await asyncio.sleep(delay)
+        finally:
+            endings, player = self.settling.pop(key, ([], None))
+        if endings:
+            why = settle(self._config(server) or {}, endings)
+            if len(endings) > 1:
+                self.log.debug(f"JSH Credits: {ucid} ended {endings}; settled as {why}")
+            await self._drop(server, ucid, why, player=player)
+
+    async def _drop(self, server: Server, ucid: str, why: str, player=None) -> None:
         """
         End a sortie that never made it home.
 
@@ -252,7 +286,7 @@ class CreditsEventListener(EventListener["Credits"]):
         keep = keep_fraction(config, why)
         kept = int(round(pending * keep * config.get('multiplier', 1.0))) if keep > 0 else 0
 
-        player = cast(CreditPlayer, server.get_player(ucid=ucid))
+        player = cast(CreditPlayer, player or server.get_player(ucid=ucid))
 
         if kept > 0 and player:
             old_points = player.points
@@ -638,12 +672,12 @@ class CreditsEventListener(EventListener["Credits"]):
         elif name in ('crash', 'eject', 'pilot_death', 'self_kill'):
             player = server.get_player(id=data.get('arg1'))
             if player:
-                await self._drop(server, player.ucid, name)
+                await self._end(server, player.ucid, name)
 
         elif name == 'disconnect':
             player = server.get_player(id=data.get('arg1'))
             if player:
-                await self._drop(server, player.ucid, 'disconnect')
+                await self._end(server, player.ucid, 'disconnect')
 
         elif name == 'mission_end':
             await self._drop_server(server, 'mission end')
@@ -654,7 +688,7 @@ class CreditsEventListener(EventListener["Credits"]):
             return
         ucid = data.get('ucid')
         if ucid:
-            await self._drop(server, ucid, 'slot change')
+            await self._end(server, ucid, 'slot change')
 
     @event(name="addUserPoints")
     async def addUserPoints(self, server: Server, data: dict) -> None:

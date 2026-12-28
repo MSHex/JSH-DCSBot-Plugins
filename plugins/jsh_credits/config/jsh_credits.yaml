@@ -27,6 +27,13 @@ DEFAULT:
   # The multiplier applies to what is kept, as it does at payout.
   death_payout: 0.25
 
+  # One death fires several endings in no fixed order -- a CFIT sends crash,
+  # pilot_death and self_kill; an ejection, eject then crash. A death waits
+  # this many seconds for the rest, then settles under the most specific:
+  # self_kill, then eject, then pilot_death, then crash. A CFIT is a self-kill
+  # and an ejection an ejection, whichever DCS sent first.
+  settle_seconds: 2
+
   # Per-ending override of death_payout. An ending left out uses death_payout.
   death_payouts:
     crash: 0.25

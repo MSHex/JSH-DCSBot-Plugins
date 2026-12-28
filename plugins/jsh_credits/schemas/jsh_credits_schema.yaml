@@ -77,6 +77,15 @@ schema;element_schema:
       range: {min: 0, max: 1}
       desc: Fraction of held credits paid when the sortie ends in death rather than a landing.
       example: "0.0"
+    settle_seconds:
+      type: number
+      nullable: false
+      range: {min: 0, max: 10}
+      desc: >-
+        How long a death waits for the other endings DCS fires with it (a CFIT
+        sends crash, pilot_death and self_kill) before settling under the most
+        specific (self_kill, eject, pilot_death, crash). 0 settles on the first.
+      example: "2"
     death_payouts:
       type: map
       nullable: false

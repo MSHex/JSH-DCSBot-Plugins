@@ -294,6 +294,19 @@ RTB Al-Asad Airbase: kills (86: 5x SA-18 Igla manpad, 3x tt_ZU-23, 17x Infantry 
 (0 disables the detail entirely). `remark_max_length` truncates the whole remark
 so Discord embeds stay readable.
 
+`death_payout` is the share kept for every bad ending; `death_payouts` sets it
+per ending, and an ending left out uses `death_payout`:
+
+```yaml
+death_payout: 0.25
+death_payouts:
+  self_kill: 0        # keeps nothing
+  eject: 0.5          # a controlled ejection keeps half
+```
+
+Endings: `crash`, `eject`, `pilot_death`, `self_kill`, `disconnect`,
+`slot_change`. A mission end discards pending credits whatever is set.
+
 A sortie that ends badly with `death_payout` above 0 writes its own row, under an
 event named after how it ended:
 

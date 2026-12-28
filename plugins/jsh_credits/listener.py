@@ -8,6 +8,7 @@ from typing import Any, Optional, cast
 from core import EventListener, Server, Status, event, chat_command
 from plugins.creditsystem.player import CreditPlayer
 
+from .payout import keep_fraction
 from .streaks import (StreakRules, bonus as streak_bonus, ends_streak, excluded as streak_excluded,
                       percent as streak_percent)
 
@@ -226,7 +227,8 @@ class CreditsEventListener(EventListener["Credits"]):
 
         `death_payout` decides how much of the pending bucket the pilot keeps
         anyway -- 0.25 leaves them a quarter of what they earned, 0 is the
-        all-or-nothing behaviour. The rest is gone.
+        all-or-nothing behaviour -- and `death_payouts` overrides it for one
+        ending. The rest is gone.
 
         Ledger rows stay unpaid either way: they were earned but never landed
         with, so "earned vs collected" still measures what RTB collected. The
@@ -246,9 +248,9 @@ class CreditsEventListener(EventListener["Credits"]):
             return
 
         pending = bucket['points']
-        keep = float(config.get('death_payout', 0.25))
-        kept = int(round(pending * max(0.0, min(1.0, keep))
-                         * config.get('multiplier', 1.0))) if keep > 0 else 0
+        # death_payout, or this ending's own share from death_payouts.
+        keep = keep_fraction(config, why)
+        kept = int(round(pending * keep * config.get('multiplier', 1.0))) if keep > 0 else 0
 
         player = cast(CreditPlayer, server.get_player(ucid=ucid))
 

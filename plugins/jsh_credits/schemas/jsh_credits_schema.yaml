@@ -45,14 +45,14 @@ schema;partial_events:
   type: map
   nullable: false
   desc: >-
-    What happens to held credits for each way a sortie can end. Each value is
-    a fraction kept, as a string, or a named policy.
+    The credits_log event written for a partial payment, per way a sortie
+    can end. How much is kept is death_payout / death_payouts.
   mapping:
     regex;(.+):
       type: str
       nullable: false
-      desc: Fraction of held credits kept when the sortie ends this way.
-      example: "0.5"
+      desc: credits_log event name for this ending.
+      example: "died"
 
 schema;element_schema:
   type: map
@@ -77,6 +77,20 @@ schema;element_schema:
       range: {min: 0, max: 1}
       desc: Fraction of held credits paid when the sortie ends in death rather than a landing.
       example: "0.0"
+    death_payouts:
+      type: map
+      nullable: false
+      desc: >-
+        Per-ending override of death_payout: crash, eject, pilot_death,
+        self_kill, disconnect, slot_change. An ending left out uses
+        death_payout.
+      mapping:
+        regex;(.+):
+          type: number
+          nullable: false
+          range: {min: 0, max: 1}
+          desc: Fraction of held credits kept when the sortie ends this way.
+          example: "0.25"
     partial_events:
       include: 'partial_events'
     default_partial_event:

@@ -17,6 +17,7 @@ written for the JSH servers and used in production there.
 | [`jsh_cq`](plugins/jsh_cq/) | Carrier qualification from greenieboard's traps — 4 day traps, then 2 night, in 90 days — written into logbook's qualifications and ribbons. |
 | [`jsh_awards`](plugins/jsh_awards/) | Monthly awards board on the 1st: credits earned, CSAR rescues, flight hours, and K/D air-to-air and air-to-ground. |
 | [`jsh_tasking`](plugins/jsh_tasking/) | Weekly tasking board in a read-only channel: briefing carried over week to week, sign-ups by module or support role, DCS tasking and winglead, persistent messages, Monday ping and Thursday reminder. |
+| [`jsh_commendations`](plugins/jsh_commendations/) | Senior and General Officers suggest a pilot through a form (why, Friday/Sunday event date). General Officers vote Yay/Nay/Abstain, O-10/O-11 can veto; a passed vote offers the next medal in Air Medal → Bronze Star → DFC → Silver Star → Medal of Honor, picked by an O-10/O-11. |
 | [`jsh_doctor`](plugins/jsh_doctor/) | `/jsh doctor` — checks for the setup mistakes that fail silently: misnamed config sections, the Foothold config file name, `RankingSystem`, role order, broken sessions. |
 | [`jsh_logistics`](plugins/jsh_logistics/) | Server credits for logistics pilots: per Foothold delivery (zone capture, upgrade, resupply, troops, warehouse, CTLD builds) and per minute flown in a logistics aircraft, priced per instance. |
 

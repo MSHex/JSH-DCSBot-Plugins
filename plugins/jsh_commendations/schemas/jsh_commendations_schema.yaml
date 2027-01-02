@@ -1,0 +1,110 @@
+# One vote for the whole community: DEFAULT only, handled by the master node.
+type: map
+nullable: false
+mapping:
+  DEFAULT:
+    type: map
+    nullable: false
+    desc: Commendation votes. Read from DEFAULT only.
+    mapping:
+      enabled:
+        type: bool
+        nullable: false
+        desc: Accept /commend and run the votes.
+        example: "true"
+      vote_channel:
+        type: int
+        nullable: false
+        desc: Channel where each commendation is posted with its vote buttons, normally the generals' chat.
+        example: "1234567890123456789"
+      notify_channel:
+        type: int
+        nullable: false
+        desc: Channel told which medal a pilot is to be awarded. Defaults to vote_channel.
+        example: "1234567890123456789"
+      nominator_roles:
+        type: seq
+        nullable: false
+        desc: Roles that may suggest a commendation with /commend pilot.
+        example: "[Senior Officers, General Officers]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: One role name or ID.
+            example: General Officers
+      voter_roles:
+        type: seq
+        nullable: false
+        desc: Roles that vote. A member of one who suggests a commendation votes yay by doing so.
+        example: "[General Officers]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: One role name or ID.
+            example: General Officers
+      veto_roles:
+        type: seq
+        nullable: false
+        desc: Roles that can veto a vote, rejecting it outright.
+        example: "[General (O-10), General of the Air Force (O-11)]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: One role name or ID.
+            example: General Officers
+      medal_roles:
+        type: seq
+        nullable: false
+        desc: Roles that pick the medal once a vote passes. Defaults to veto_roles.
+        example: "[General (O-10)]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: One role name or ID.
+            example: General Officers
+      ping_voters:
+        type: bool
+        nullable: false
+        desc: Mention voter_roles on each new vote.
+        example: "true"
+      vote_hours:
+        type: number
+        nullable: false
+        range: {min: 1}
+        desc: How long a vote stays open, unless every voter has voted sooner.
+        example: "72"
+      min_votes:
+        type: int
+        nullable: false
+        range: {min: 1}
+        desc: Yays needed, besides outnumbering the nays. Abstentions count for neither.
+        example: "2"
+      medal_ladder:
+        type: seq
+        nullable: false
+        desc: >-
+          Logbook award names, lowest first. Each needs the one before it: a
+          passed vote offers every medal up to the first one the pilot lacks.
+        example: "[Air Medal, Bronze Star Medal, Distinguished Flying Cross, Silver Star, Medal of Honor]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: One Logbook award name.
+            example: Air Medal
+      grant_award:
+        type: bool
+        nullable: false
+        desc: Also grant the picked medal in the Logbook, as /award would.
+        example: "false"
+      strikes:
+        type: int
+        nullable: false
+        range: {min: 1}
+        desc: Passed votes needed within window_days for a medal; missing the window resets the count. 1 makes every passed vote earn one.
+        example: "3"
+      window_days:
+        type: int
+        nullable: false
+        range: {min: 1}
+        desc: Days from a run's first passed vote to reach `strikes`; after that the count starts again.
+        example: "30"

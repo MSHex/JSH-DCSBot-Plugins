@@ -1,0 +1,43 @@
+# Copy to <bot>/config/plugins/jsh_commendations.yaml on the MASTER node.
+# One vote for the whole community, so DEFAULT only.
+DEFAULT:
+  enabled: true
+  # Where each commendation is posted with its vote buttons: the generals' chat.
+  vote_channel: 123456789012345678
+  # Where "is to be awarded the …" goes once the medal is picked.
+  # Defaults to vote_channel.
+  # notify_channel: 123456789012345678
+
+  # Roles, by name or ID.
+  nominator_roles: [Senior Officers, General Officers]   # may suggest, with /commend pilot
+  voter_roles: [General Officers]                        # vote; a General suggesting one votes yay by it
+  veto_roles: [General (O-10), General of the Air Force (O-11)]
+  # medal_roles: who picks the medal once a vote passes. Defaults to veto_roles.
+  ping_voters: true         # mention voter_roles on each new vote
+
+  # A vote passes with more yays than nays (abstentions count for neither)
+  # and at least min_votes yays, once every General Officer has voted or
+  # vote_hours is up. One veto rejects it.
+  vote_hours: 72
+  min_votes: 2
+
+  # Each medal needs the one before it. A passed vote offers every medal up to
+  # and including the first one the pilot does not hold yet (from the
+  # Logbook, or picked here before). Names must match the Logbook's awards
+  # and AwardAutomation's manual_rewards exactly -- the same list, less the
+  # Distinguished Service Medal, which stays a hand-granted award.
+  medal_ladder:
+    - Air Medal
+    - Bronze Star Medal
+    - Distinguished Flying Cross
+    - Silver Star
+    - Medal of Honor
+  # Put the picked medal into the Logbook as well, as /award would. With
+  # AwardAutomation's manual_rewards that pays its credits too, and
+  # /award revoke takes them back.
+  grant_award: true
+
+  # Passed votes needed for a medal, within window_days of the first. Miss
+  # the window and the count starts again. 1 makes every passed vote earn one.
+  strikes: 3
+  window_days: 30

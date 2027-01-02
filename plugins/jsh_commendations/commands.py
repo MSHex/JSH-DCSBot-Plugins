@@ -150,6 +150,16 @@ class Commendations(Plugin):
                 """, (nominee, before, before, limit))
                 return await cursor.fetchall()
 
+    async def current_run(self, nominee: int) -> Optional[dict]:
+        """The pilot's run of strikes, or None if there is none or it lapsed."""
+        async with self.apool.connection() as conn:
+            async with conn.cursor(row_factory=dict_row) as cursor:
+                await cursor.execute("SELECT * FROM jsh_commend_runs WHERE nominee = %s", (nominee,))
+                run = await cursor.fetchone()
+        if run and logic.lapsed(run['started_at'], utcnow(), int(self.cfg().get('window_days', 30))):
+            return None
+        return run
+
     async def ucid(self, discord_id: Optional[int]) -> Optional[str]:
         if not discord_id:
             return None
@@ -211,6 +221,13 @@ class Commendations(Plugin):
         e.add_field(name='Medals held', value=', '.join(held) or 'None', inline=True)
         e.add_field(name='Available awards', value='\n'.join(logic.available(self.ladder(), held)), inline=True)
 
+        total, days = int(cfg.get('strikes', 3)), int(cfg.get('window_days', 30))
+        if total > 1 and status == logic.OPEN:
+            run = await self.current_run(nom['nominee'])
+            e.add_field(name='Strikes', value=(
+                f"{run['strikes']} of {total} so far — the rest by "
+                f"{stamp(logic.window_ends(run['started_at'], days), 'D')}" if run else
+                f"0 of {total} — a pass starts a {days}-day window"), inline=True)
         t = logic.tally({v: x for v, x in votes.items() if v in eligible})
         waiting = len([v for v in eligible if v not in votes])
         e.add_field(name='Votes', value=f"✅ {t[logic.YAY]}  ❌ {t[logic.NAY]}  ➖ {t[logic.ABSTAIN]}"
@@ -220,7 +237,7 @@ class Commendations(Plugin):
             e.set_footer(text=f"General Officers vote. More yays than nays passes (at least "
                               f"{cfg.get('min_votes', 2)}). O-10 and O-11 can veto.")
         else:
-            total = int(cfg.get('strikes', 1))
+            total = int(cfg.get('strikes', 3))
             text = {
                 logic.PASSED: "✅ Passed" + (f" — strike {nom.get('strike')} of {total}" if total > 1 else ''),
                 logic.REJECTED: "❌ Rejected", logic.EXPIRED: "⌛ Expired — no votes in time",
@@ -316,7 +333,7 @@ class Commendations(Plugin):
 
     async def add_strike(self, nom: dict) -> logic.Strike:
         cfg = self.cfg()
-        total, days = int(cfg.get('strikes', 1)), int(cfg.get('window_days', 30))
+        total, days = int(cfg.get('strikes', 3)), int(cfg.get('window_days', 30))
         async with self.apool.connection() as conn:
             async with conn.cursor(row_factory=dict_row) as cursor:
                 await cursor.execute("SELECT * FROM jsh_commend_runs WHERE nominee = %s", (nom['nominee'],))
@@ -344,7 +361,7 @@ class Commendations(Plugin):
             await channel.send(f"✅ Commendation #{nom['id']} for {who} passed. Available awards: **{options}**. "
                                f"An O-10 / O-11 picks one on the post.", allowed_mentions=quiet)
         elif result == logic.PASSED and strike:
-            total, days = int(self.cfg().get('strikes', 1)), int(self.cfg().get('window_days', 30))
+            total, days = int(self.cfg().get('strikes', 3)), int(self.cfg().get('window_days', 30))
             until = logic.window_ends(strike.started_at, days)
             note = " (the previous run had lapsed, so this starts a new one)" if strike.reset else ""
             await channel.send(f"✅ Commendation #{nom['id']} for {who} passed: strike {strike.count} of {total}"
@@ -499,7 +516,7 @@ class Commendations(Plugin):
         e.description = '\n'.join(lines)[:4000] or 'No commendations yet.'
         e.add_field(name='Medals held', value=', '.join(held) or 'None', inline=True)
         e.add_field(name='Available awards', value=', '.join(logic.available(self.ladder(), held)), inline=True)
-        total = int(self.cfg().get('strikes', 1))
+        total = int(self.cfg().get('strikes', 3))
         if total > 1:
             async with self.apool.connection() as conn:
                 async with conn.cursor(row_factory=dict_row) as cursor:

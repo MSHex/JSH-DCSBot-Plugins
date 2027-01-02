@@ -2,8 +2,10 @@
 
 A **Senior Officer** or **General Officer** suggests a pilot for something
 exceptional at a Friday or Sunday event. **General Officers** vote on it in the
-generals' chat; an **O-10 or O-11 can veto** it. When it passes, the post lists
-the medals open to the pilot, and an O-10 / O-11 picks one.
+generals' chat; an **O-10 or O-11 can veto** it. A pilot earns a medal by
+being voted in **three times within 30 days** of the first passed vote; miss
+the window and the count starts again. The third passed vote lists the medals
+open to the pilot, and an O-10 / O-11 picks one.
 
 1. `/commend pilot @pilot day:Friday|Sunday` opens a form: **why** they are
    being commended, and the **date** of the event (filled in with the last
@@ -18,19 +20,22 @@ the medals open to the pilot, and an O-10 / O-11 picks one.
    abstentions count for neither. It is decided as soon as every General
    Officer has voted, otherwise when `vote_hours` (72) is up. **One veto from an
    O-10 or O-11 rejects it at once.**
-5. **The medal.** Medals go in order, and each needs the one before it:
+5. **Three strikes.** Each passed vote is a strike. The first one starts a
+   30-day window (`window_days`); strikes 2 and 3 must pass inside it. If the
+   window runs out first, the count **resets** and the next passed vote is
+   strike 1 again. Strikes 1 and 2 are announced with how many remain and the
+   deadline; on strike 3 the medal is due.
+6. **The medal.** Medals go in order, and each needs the one before it:
 
    **Air Medal → Bronze Star Medal → Distinguished Flying Cross → Silver Star → Medal of Honor**
 
    A pilot with none can be offered only the Air Medal; with an Air Medal, the
    Air Medal or the Bronze Star; and so on. An O-10 / O-11 picks from that list
-   on the passed post, and `notify_channel` is told *"@pilot is to be awarded
+   on the third passed post, and `notify_channel` is told *"@pilot is to be awarded
    the Air Medal"*. Medals held count from the Logbook and from earlier picks.
    With `grant_award: true` the medal is also put in the Logbook.
 
-`strikes: 3` brings back the three-strikes rule: a medal only after three
-passed votes within `window_days` (30) of the first, the count resetting if
-the window runs out. The default, 1, makes every passed vote earn a medal.
+`strikes: 1` would make every passed vote earn a medal instead.
 
 One open vote per pilot at a time.
 
@@ -57,7 +62,8 @@ DEFAULT:
   veto_roles: [General (O-10), General of the Air Force (O-11)]
   vote_hours: 72
   min_votes: 2
-  strikes: 1
+  strikes: 3
+  window_days: 30
 ```
 
 Add `jsh_commendations` to `opt_plugins` in `main.yaml`. The bot needs to see
@@ -69,5 +75,4 @@ to count and for `grant_award`.
 
 `jsh_commend_nominations` (each suggestion, its result and its medal),
 `jsh_commend_votes` (one row per voter per vote, cascading from its
-nomination) and `jsh_commend_runs` (a pilot's current run when `strikes` is
-above 1). Members are stored by Discord ID.
+nomination) and `jsh_commend_runs` (a pilot's current run of strikes). Members are stored by Discord ID.

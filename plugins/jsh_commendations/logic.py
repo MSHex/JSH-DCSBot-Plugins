@@ -78,7 +78,7 @@ class Strike:
 
 
 def add_strike(started_at: Optional[datetime], count: int, now: datetime,
-               window_days: int = 30, strikes: int = 1) -> Strike:
+               window_days: int = 30, strikes: int = 3) -> Strike:
     """A vote just passed. With strikes: 1 every pass is complete."""
     reset = False
     if started_at is None or count <= 0:

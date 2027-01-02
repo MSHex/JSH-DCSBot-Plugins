@@ -33,7 +33,7 @@ DEFAULT:
   # Put the picked medal into the Logbook as well, as /award would.
   grant_award: false
 
-  # Passed votes needed for a medal, within window_days of the first.
-  # 1: every passed vote earns one. 3: the three-strikes rule.
-  strikes: 1
+  # Passed votes needed for a medal, within window_days of the first. Miss
+  # the window and the count starts again. 1 makes every passed vote earn one.
+  strikes: 3
   window_days: 30

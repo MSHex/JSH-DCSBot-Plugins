@@ -57,8 +57,10 @@ def test_event_days():
     assert L.last_event_date(date(2027, 1, 3), 'Sunday') == date(2027, 1, 3)
 
 
-def test_strikes_default_one_and_the_three_strike_window():
-    assert L.add_strike(None, 0, T0).complete
+def test_three_strikes_within_30_days_is_the_default():
+    first = L.add_strike(None, 0, T0)
+    assert (first.count, first.complete) == (1, False)
+    assert L.add_strike(None, 0, T0, strikes=1).complete
     s = L.add_strike(None, 0, T0, strikes=3)
     s = L.add_strike(s.started_at, s.count, T0 + timedelta(days=10), strikes=3)
     s = L.add_strike(s.started_at, s.count, T0 + timedelta(days=29), strikes=3)

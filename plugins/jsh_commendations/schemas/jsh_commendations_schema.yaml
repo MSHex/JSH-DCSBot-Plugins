@@ -100,11 +100,11 @@ mapping:
         type: int
         nullable: false
         range: {min: 1}
-        desc: Passed votes needed within window_days for a medal. 1 makes every passed vote earn one.
-        example: "1"
+        desc: Passed votes needed within window_days for a medal; missing the window resets the count. 1 makes every passed vote earn one.
+        example: "3"
       window_days:
         type: int
         nullable: false
         range: {min: 1}
-        desc: With strikes above 1, days from a run's first passed vote to reach them; then the count starts again.
+        desc: Days from a run's first passed vote to reach `strikes`; after that the count starts again.
         example: "30"

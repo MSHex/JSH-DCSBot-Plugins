@@ -157,17 +157,32 @@ read, which is the quickest way to tell a mission-side problem from a bot-side
 one: if that line appears and the dropdown is still empty, the problem is in the
 bot.
 
-## Fuel is never touched
-Neither command writes fuel, and there is no setting to make them. `/airport
-level` stocks aircraft and weapons; `/airport damage` destroys aircraft and
-weapons. Liquids at an airbase belong to the campaign's economy — a level is
-what a base is *stocked* with, and battle damage destroys materiel, not the fuel
+## Fuel (opt-in, 1.10)
+By default neither command writes fuel. With `apply_fuel: true` on a server,
+`/airport level` also sets each fuel type from the level workbook's **Liquids**
+sheet, exactly as `/airbase info` exports it:
+
+| Name | DCS liquid |
+| --- | --- |
+| Jet Fuel | 0 |
+| Aviation Gasoline | 1 |
+| MW-50 | 2 |
+| Diesel | 3 |
+
+Amounts are absolute, like the other sheets; a fuel type left out of the sheet
+is left as it is, and a row that names no DCS liquid is skipped and listed in
+the reply. The reply ends with a `Fuel:` line saying what was set. A workbook
+with no Liquids sheet leaves fuel alone. `/airport damage` never touches fuel,
+with or without `apply_fuel`: battle damage destroys materiel, not the fuel
 farm.
 
-In practice that means `setLiquidAmount` is not called anywhere in
-`mission.lua`, `damageWarehouse` does not walk `inv.liquid`, and a `Liquids`
-sheet in a level workbook is read past. Before 1.7 both commands did scale fuel
-— `/airport damage` at 75% took a base from 4,000,000 to 1,000,000 kg.
+```yaml
+JSH Dynamic Campaign NA:
+  apply_fuel: true
+```
+
+A mission-side persistence script (InvSaver, for one) that restores saved
+warehouse contents after a restart may put the old fuel back.
 
 ## Warehouse sheets
 Use exports from `/airbase info` unchanged: sheets **Aircraft** and **Weapons**,

@@ -34,11 +34,8 @@ end
 
 ---------------------------------------------------------------- WAREHOUSES
 --
--- Fuel is never touched, by either command. Liquids at an airbase are the
--- campaign's own economy and are not this plugin's to move: a level is what a
--- base is stocked with, and battle damage destroys materiel, not the fuel farm.
--- There is deliberately no option for it -- setLiquidAmount is not called
--- anywhere in this file.
+-- Fuel is written only by applyLiquids, which the bot calls for /airport level
+-- when the server has `apply_fuel: true`. Battle damage never touches it.
 
 local function getWarehouse(airbaseName)
   local ab = Airbase.getByName(airbaseName)
@@ -49,8 +46,8 @@ local function getWarehouse(airbaseName)
 end
 
 -- preset = { items = { [name] = count } }
--- Values are absolute. Anything not listed is left unchanged, and fuel is never
--- written -- a `liquids` key is ignored if an older bot still sends one.
+-- Values are absolute. Anything not listed is left unchanged. Fuel goes through
+-- applyLiquids, never here.
 function AP.applyWarehouse(requestId, airbaseName, preset)
   local wh, err = getWarehouse(airbaseName)
   if not wh then reply(requestId, false, err) return end
@@ -65,6 +62,24 @@ function AP.applyWarehouse(requestId, airbaseName, preset)
     reply(requestId, true)
   end
   log("warehouse " .. airbaseName .. " updated, failures: " .. #failed)
+end
+
+-- liquids = { [0..3] = amount }: 0 jet fuel, 1 aviation gasoline, 2 MW-50,
+-- 3 diesel. Absolute amounts; a type not listed is left unchanged.
+function AP.applyLiquids(requestId, airbaseName, liquids)
+  local wh, err = getWarehouse(airbaseName)
+  if not wh then reply(requestId, false, err) return end
+  local failed = {}
+  for kind, amount in pairs(liquids or {}) do
+    local ok = pcall(wh.setLiquidAmount, wh, tonumber(kind), amount)
+    if not ok then failed[#failed + 1] = "liquid " .. tostring(kind) end
+  end
+  if #failed > 0 then
+    reply(requestId, false, #failed .. " liquids not accepted", failed)
+  else
+    reply(requestId, true)
+  end
+  log("fuel at " .. airbaseName .. " set, failures: " .. #failed)
 end
 
 -- Names of every airbase, FARP and ship in the running mission.

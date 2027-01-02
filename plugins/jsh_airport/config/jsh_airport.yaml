@@ -8,12 +8,21 @@ DEFAULT:
   # Every row in the sheet is applied, as an absolute count.
   warehouse_dir: config/plugins/jsh_airport
   warehouse_file: warehouse-lvl{level}.xlsx
+  # Also set fuel from each sheet's Liquids tab on /airport level (Jet Fuel,
+  # Aviation Gasoline, MW-50, Diesel, as the /airbase info export names them).
+  # Off by default; /airport damage never touches fuel either way.
+  apply_fuel: false
 
 # ---------------------------------------------------------------- per instance
 # Turn the plugin off on servers that shouldn't use it:
 #
 # DedicatedServer:
 #   enabled: false
+#
+# Let the dynamic campaign's levels set fuel too:
+#
+# JSH Dynamic Campaign NA:
+#   apply_fuel: true
 #
 # Or point one server at different sheets:
 #

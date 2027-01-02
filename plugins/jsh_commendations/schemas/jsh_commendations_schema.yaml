@@ -1,0 +1,78 @@
+# One vote for the whole community: DEFAULT only, handled by the master node.
+type: map
+nullable: false
+mapping:
+  DEFAULT:
+    type: map
+    nullable: false
+    desc: Commendation votes. Read from DEFAULT only.
+    mapping:
+      enabled:
+        type: bool
+        nullable: false
+        desc: Accept /commend and run the votes.
+        example: "true"
+      vote_channel:
+        type: int
+        nullable: false
+        desc: Channel where each nomination is posted with its Yay / Nay buttons, normally the generals' chat.
+        example: "1234567890123456789"
+      notify_channel:
+        type: int
+        nullable: false
+        desc: Channel told when a pilot completes their strikes. Defaults to vote_channel.
+        example: "1234567890123456789"
+      voter_roles:
+        type: seq
+        nullable: false
+        desc: Roles, by name or ID, whose members vote. The nominator and the nominee never vote.
+        example: "[Major General (O-8), General (O-10)]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: One role name or ID.
+            example: Major General (O-8)
+      nominator_roles:
+        type: seq
+        nullable: false
+        desc: Roles, by name or ID, that may suggest a commendation. Empty lets any member.
+        example: "[Pilot]"
+        sequence:
+          - type: str
+            nullable: false
+            desc: One role name or ID.
+            example: Pilot
+      ping_voters:
+        type: bool
+        nullable: false
+        desc: Mention voter_roles on each new vote and on the final report.
+        example: "true"
+      vote_hours:
+        type: number
+        nullable: false
+        range: {min: 1}
+        desc: How long a vote stays open.
+        example: "72"
+      min_votes:
+        type: int
+        nullable: false
+        range: {min: 1}
+        desc: Yays needed when the time is up with nobody against. Every general voting yay passes sooner.
+        example: "2"
+      require_all:
+        type: bool
+        nullable: false
+        desc: When the time is up, pass only if every eligible general voted yay.
+        example: "false"
+      strikes:
+        type: int
+        nullable: false
+        range: {min: 1}
+        desc: Passed votes needed within window_days for the commendation.
+        example: "3"
+      window_days:
+        type: int
+        nullable: false
+        range: {min: 1}
+        desc: Days from the first passed vote of a run to reach `strikes`; after that the count starts again.
+        example: "30"

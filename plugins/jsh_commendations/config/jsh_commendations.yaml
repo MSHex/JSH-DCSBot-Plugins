@@ -1,0 +1,32 @@
+# Copy to <bot>/config/plugins/jsh_commendations.yaml on the MASTER node.
+# One vote for the whole community, so DEFAULT only.
+DEFAULT:
+  enabled: true
+  # Where nominations are posted with their Yay / Nay buttons: the generals' chat.
+  vote_channel: 123456789012345678
+  # Where "should receive a commendation" goes after the last strike.
+  # Defaults to vote_channel.
+  # notify_channel: 123456789012345678
+
+  # Who votes: names or IDs of the general officer roles. The nominator and
+  # the nominee never vote, even if they hold one of these.
+  voter_roles:
+    - Major General (O-8)
+    - Lieutenant General (O-9)
+    - General (O-10)
+    - General of the Air Force (O-11)
+  # Who may suggest a commendation. Empty: any member.
+  nominator_roles: []
+  ping_voters: true         # mention voter_roles on each new vote and on the report
+
+  # The vote. Any nay rejects at once; every general voting yay passes at once.
+  # When vote_hours is up with nobody against, it passes with at least
+  # min_votes yays -- or, with require_all, only if every general voted.
+  vote_hours: 72
+  min_votes: 2
+  require_all: false
+
+  # Three strikes: `strikes` passed votes within `window_days` of the first.
+  # A run that runs out starts again at the next passed vote.
+  strikes: 3
+  window_days: 30

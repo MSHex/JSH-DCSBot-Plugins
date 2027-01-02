@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / 'plugins'
-PLUGINS = ['hardcore', 'awardautomation', 'rankstatus', 'inactivitydecay']
+PLUGINS = ['hardcore', 'awardautomation', 'rankstatus', 'inactivitydecay', 'jsh_commendations']
 fails = []
 
 

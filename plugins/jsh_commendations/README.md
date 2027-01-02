@@ -33,7 +33,11 @@ open to the pilot, and an O-10 / O-11 picks one.
    Air Medal or the Bronze Star; and so on. An O-10 / O-11 picks from that list
    on the third passed post, and `notify_channel` is told *"@pilot is to be awarded
    the Air Medal"*. Medals held count from the Logbook and from earlier picks.
-   With `grant_award: true` the medal is also put in the Logbook.
+   With `grant_award: true` (the sample's setting) the medal is also put in the
+   Logbook, and AwardAutomation's `manual_rewards` pays its credits: Air Medal
+   1,500, Bronze Star Medal 2,000, Distinguished Flying Cross 2,500, Silver
+   Star 3,500, Medal of Honor 5,000. The available awards show those amounts.
+   The Distinguished Service Medal is not on the ladder; it stays hand-granted.
 
 `strikes: 1` would make every passed vote earn a medal instead.
 
@@ -68,8 +72,9 @@ DEFAULT:
 
 Add `jsh_commendations` to `opt_plugins` in `main.yaml`. The bot needs to see
 and post in `vote_channel`, and the Server Members intent, to know who holds
-the roles. Medal names must match the Logbook's award names for held medals
-to count and for `grant_award`.
+the roles. Medal names must match the Logbook's award names and
+AwardAutomation's `manual_rewards` exactly; a mismatch is logged when the bot
+starts.
 
 ## Tables
 

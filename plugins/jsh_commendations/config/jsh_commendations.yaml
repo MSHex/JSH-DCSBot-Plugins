@@ -23,15 +23,19 @@ DEFAULT:
 
   # Each medal needs the one before it. A passed vote offers every medal up to
   # and including the first one the pilot does not hold yet (from the
-  # Logbook, or picked here before).
+  # Logbook, or picked here before). Names must match the Logbook's awards
+  # and AwardAutomation's manual_rewards exactly -- the same list, less the
+  # Distinguished Service Medal, which stays a hand-granted award.
   medal_ladder:
     - Air Medal
     - Bronze Star Medal
     - Distinguished Flying Cross
     - Silver Star
     - Medal of Honor
-  # Put the picked medal into the Logbook as well, as /award would.
-  grant_award: false
+  # Put the picked medal into the Logbook as well, as /award would. With
+  # AwardAutomation's manual_rewards that pays its credits too, and
+  # /award revoke takes them back.
+  grant_award: true
 
   # Passed votes needed for a medal, within window_days of the first. Miss
   # the window and the count starts again. 1 makes every passed vote earn one.

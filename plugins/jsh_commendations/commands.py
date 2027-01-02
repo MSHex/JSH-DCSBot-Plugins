@@ -64,6 +64,21 @@ class Commendations(Plugin):
     def ladder(self) -> list[str]:
         return [str(m) for m in (self.cfg().get('medal_ladder') or logic.DEFAULT_LADDER)]
 
+    def medal_credits(self) -> dict[str, int]:
+        """
+        AwardAutomation's manual_rewards, the credits each medal pays when
+        granted by hand, so the post can show them. Empty without it.
+        """
+        cog = self.bot.cogs.get('AwardAutomation')
+        try:
+            return cog.manual_rewards() if cog and hasattr(cog, 'manual_rewards') else {}
+        except Exception:
+            return {}
+
+    def award_label(self, medal: str) -> str:
+        credits = self.medal_credits().get(medal.strip().lower())
+        return f"{medal} ({credits:,} credits)" if credits else medal
+
     def guild(self) -> Optional[discord.Guild]:
         return self.bot.guilds[0] if self.bot.guilds else None
 
@@ -103,7 +118,32 @@ class Commendations(Plugin):
                     view = VoteView(self, nom['id']) if nom['status'] == logic.OPEN else \
                         MedalView(self, nom['id'], self.ladder())
                     self.bot.add_view(view, message_id=nom['message_id'])
+        await self.check_ladder()
         utils.safe_start(self.closer)
+
+    async def check_ladder(self) -> None:
+        """
+        Every ladder medal must be a Logbook award by exactly that name, or
+        held medals never count, grant_award fails, and AwardAutomation's
+        manual_rewards (keyed by the same names) pays nothing. Say so at load.
+        """
+        try:
+            async with self.apool.connection() as conn:
+                cursor = await conn.execute("SELECT to_regclass('logbook_awards') IS NOT NULL")
+                if not (await cursor.fetchone())[0]:
+                    return
+                cursor = await conn.execute("SELECT LOWER(name) FROM logbook_awards")
+                names = {r[0] for r in await cursor.fetchall()}
+        except Exception:
+            return
+        rewards = self.medal_credits()
+        for medal in self.ladder():
+            if medal.lower() not in names:
+                self.log.warning(f"Commendations: medal_ladder has {medal!r}, but the Logbook has no award "
+                                 f"by that name. Fix the spelling in one or the other.")
+            elif self.bot.cogs.get('AwardAutomation') and medal.lower() not in rewards:
+                self.log.warning(f"Commendations: {medal!r} is not in AwardAutomation's manual_rewards, "
+                                 f"so granting it pays no credits.")
 
     async def cog_unload(self) -> None:
         await utils.safe_cancel(self.closer)
@@ -219,7 +259,8 @@ class Commendations(Plugin):
                  + (f"**{p['medal']}**" if p['medal'] else p['status']) for p in prev]
         e.add_field(name='Previous commendations', value='\n'.join(lines) or 'None', inline=True)
         e.add_field(name='Medals held', value=', '.join(held) or 'None', inline=True)
-        e.add_field(name='Available awards', value='\n'.join(logic.available(self.ladder(), held)), inline=True)
+        e.add_field(name='Available awards', value='\n'.join(
+            self.award_label(m) for m in logic.available(self.ladder(), held)), inline=True)
 
         total, days = int(cfg.get('strikes', 3)), int(cfg.get('window_days', 30))
         if total > 1 and status == logic.OPEN:
@@ -357,7 +398,7 @@ class Commendations(Plugin):
         quiet = discord.AllowedMentions.none()
         if result == logic.PASSED and strike and strike.complete:
             held = await self.held(nom['nominee'])
-            options = ', '.join(logic.available(self.ladder(), held))
+            options = ', '.join(self.award_label(m) for m in logic.available(self.ladder(), held))
             await channel.send(f"✅ Commendation #{nom['id']} for {who} passed. Available awards: **{options}**. "
                                f"An O-10 / O-11 picks one on the post.", allowed_mentions=quiet)
         elif result == logic.PASSED and strike:
@@ -515,7 +556,8 @@ class Commendations(Plugin):
             lines.append(f"#{r['id']} · {day_text(r['event_date'])} · {result}\n*{r['reason'][:120]}*")
         e.description = '\n'.join(lines)[:4000] or 'No commendations yet.'
         e.add_field(name='Medals held', value=', '.join(held) or 'None', inline=True)
-        e.add_field(name='Available awards', value=', '.join(logic.available(self.ladder(), held)), inline=True)
+        e.add_field(name='Available awards', value=', '.join(
+            self.award_label(m) for m in logic.available(self.ladder(), held)), inline=True)
         total = int(self.cfg().get('strikes', 3))
         if total > 1:
             async with self.apool.connection() as conn:
@@ -592,7 +634,8 @@ class MedalView(discord.ui.View):
     def __init__(self, plugin: Commendations, nid: int, options: list[str]):
         super().__init__(timeout=None)
         select = discord.ui.Select(custom_id=f"{CID}{nid}:medal", placeholder='Award medal (O-10 / O-11)',
-                                   options=[discord.SelectOption(label=m, value=m) for m in options[:25]])
+                                   options=[discord.SelectOption(label=plugin.award_label(m)[:100], value=m)
+                                            for m in options[:25]])
 
         async def callback(interaction: discord.Interaction):
             await plugin.pick_medal(interaction, nid, select.values[0])

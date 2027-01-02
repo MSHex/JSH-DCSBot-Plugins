@@ -67,3 +67,12 @@ def test_three_strikes_within_30_days_is_the_default():
     assert (s.count, s.complete) == (3, True)
     late = L.add_strike(T0, 2, T0 + timedelta(days=31), strikes=3)
     assert (late.count, late.reset, late.complete) == (1, True, False)
+
+
+def test_ladder_matches_the_hand_granted_rewards_less_the_dsm():
+    # awardautomation.yaml's manual_rewards, as JSH runs it.
+    manual = {'Medal of Honor': 5000, 'Distinguished Service Medal': 4000, 'Silver Star': 3500,
+              'Distinguished Flying Cross': 2500, 'Bronze Star Medal': 2000, 'Air Medal': 1500}
+    assert set(L.DEFAULT_LADDER) == set(manual) - {'Distinguished Service Medal'}
+    # Lowest to highest, as the ladder must run.
+    assert L.DEFAULT_LADDER == sorted(L.DEFAULT_LADDER, key=manual.get)

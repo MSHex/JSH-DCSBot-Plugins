@@ -9,6 +9,14 @@ schema;element_schema:
       nullable: false
       desc: Whether the airbase commands answer for this server.
       example: "true"
+    apply_fuel:
+      type: bool
+      nullable: false
+      desc: >-
+        Let /airport level also set fuel from the sheet's Liquids tab (Jet
+        Fuel, Aviation Gasoline, MW-50, Diesel; absolute amounts). Off by
+        default. /airport damage never touches fuel.
+      example: "true"
     warehouse_dir:
       type: str
       nullable: false

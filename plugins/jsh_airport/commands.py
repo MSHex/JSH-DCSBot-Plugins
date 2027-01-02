@@ -8,6 +8,8 @@ import uuid
 
 from openpyxl import load_workbook
 
+from .liquids import LIQUID_NAMES, parse_rows as parse_liquid_rows
+
 from core import Plugin, Group, utils, Server, Status
 from discord import app_commands
 from services.bot import DCSServerBot
@@ -416,19 +418,22 @@ class Airport(Plugin[AirportEventListener]):
         name = cfg.get('warehouse_file', 'warehouse-lvl{level}.xlsx').format(level=level)
         return os.path.join(folder, name)
 
+    def fuel_enabled(self, server: Server) -> bool:
+        """apply_fuel: whether /airport level also sets the Liquids sheet."""
+        return bool(self.get_config(server).get('apply_fuel', False))
+
     @staticmethod
-    def read_sheet(path: str) -> dict:
+    def read_sheet(path: str, fuel: bool = False) -> dict:
         """
         Reads an /airbase info export: sheets Aircraft and Weapons, columns Name
-        and Count.
-
-        A Liquids sheet is ignored on purpose. Fuel at an airbase belongs to the
-        campaign's economy, not to a level, so nothing here ever writes it --
-        leave the sheet in the workbook if you like, it is simply not read.
+        and Count, and with `fuel` the Liquids sheet too (Jet Fuel, Aviation
+        Gasoline, MW-50, Diesel). Without `fuel` a Liquids sheet is read past.
         """
         wb = load_workbook(path, read_only=True, data_only=True)
         try:
-            items = {}
+            items, liquids, unknown = {}, {}, []
+            if fuel and 'Liquids' in wb.sheetnames:
+                liquids, unknown = parse_liquid_rows(wb['Liquids'].iter_rows(min_row=2, values_only=True))
             for sheet in ('Aircraft', 'Weapons'):
                 if sheet not in wb.sheetnames:
                     continue
@@ -436,7 +441,7 @@ class Airport(Plugin[AirportEventListener]):
                     if not row or row[0] is None or len(row) < 2 or row[1] is None:
                         continue
                     items[str(row[0]).strip()] = int(float(row[1]))
-            return {"items": items}
+            return {"items": items, "liquids": liquids, "unknown_liquids": unknown}
         finally:
             wb.close()
 
@@ -472,8 +477,9 @@ class Airport(Plugin[AirportEventListener]):
         path = self.sheet_path(server, level)
         if not os.path.exists(path):
             return {"ok": False, "error": f"sheet not found: {path}"}
+        fuel = self.fuel_enabled(server)
         try:
-            sheet = await asyncio.to_thread(self.read_sheet, path)
+            sheet = await asyncio.to_thread(self.read_sheet, path, fuel)
         except Exception as ex:
             return {"ok": False, "error": f"could not read {path}: {ex}"}
 
@@ -488,7 +494,25 @@ class Airport(Plugin[AirportEventListener]):
                 if result.get('failed') is None:
                     return {"ok": False, "error": result.get('error')}   # airbase missing, no reply, ...
                 failed.extend(result['failed'])
-        return {"ok": True, "failed": failed}
+        out = {"ok": True, "failed": failed}
+        if fuel:
+            out["fuel"] = await self.apply_liquids(server, airbase, sheet, on_late)
+        return out
+
+    async def apply_liquids(self, server: Server, airbase: str, sheet: dict, on_late=None) -> str:
+        """Sets the Liquids sheet's amounts; returns one line for the reply."""
+        liquids = sheet.get("liquids") or {}
+        note = ""
+        if sheet.get("unknown_liquids"):
+            note = f" (not a DCS liquid, skipped: {', '.join(sheet['unknown_liquids'])})"
+        if not liquids:
+            return "Fuel: the sheet has no Liquids rows, so fuel is unchanged." + note
+        result = await self.warehouse_request(
+            server, "applyLiquids", f"{lua_str(airbase)}, {lua_value(liquids)}", on_late=on_late)
+        if not result.get('ok'):
+            return f"Fuel: **not set** -- {result.get('error') or ', '.join(result.get('failed') or [])}." + note
+        shown = ", ".join(f"{LIQUID_NAMES[k]} {v:,}" for k, v in sorted(liquids.items()))
+        return f"Fuel: {shown}." + note
 
     async def damage_warehouse(self, server: Server, airbase: str, percent: int,
                                on_late=None) -> dict:
@@ -579,8 +603,9 @@ class Airport(Plugin[AirportEventListener]):
             return
         await self.set_level(server, airbase, level.value, interaction.user.display_name)
         was = "unset" if current is None else f"level {current}"
+        fuel = f"\n{result['fuel']}" if result.get('fuel') else ""
         await interaction.followup.send(
-            f"{airbase} on {server.name}: {was} -> level {level.value}.{self.failed_note(result)}",
+            f"{airbase} on {server.name}: {was} -> level {level.value}.{self.failed_note(result)}{fuel}",
             ephemeral=True)
 
     @airport_group.command(description='Deduct a percentage from an airbase warehouse (battle damage)')
